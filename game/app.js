@@ -4,6 +4,7 @@ import { loadProgress, saveProgress, awardStamp, completeQuestion, normalizeMove
 import { createWorld } from './world.js';
 import { createChild, createTeacher, createAxel } from './characters.js';
 import { createRenderer } from './renderer.js';
+import { findPath } from './navigation.js';
 
 const VERSION = '2.0.0';
 const $ = selector => document.querySelector(selector);
@@ -40,6 +41,7 @@ let elapsed = 0, lastTime = 0, lastDraw = 0, lastHUD = 0, heading = 0;
 let dialogKind = '', activity = '', ride = null, lesson = null, lessonGeneration = 0;
 let speakingUntil = 0, lastSpeech = '', toastTimer = 0, transitioning = false;
 let ringSet = new Set(), watered = new Set(), nearest = null;
+let autoPath = [], walkMarker = null, autoRing = null;
 const visited = new Set();
 const input = { left: false, right: false, up: false, down: false, jump: false };
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -93,6 +95,7 @@ function award(id, announce = true) {
 }
 function resetInput() {
   Object.keys(input).forEach(key => input[key] = false);
+  autoPath = []; autoRing = null; if (walkMarker) walkMarker.visible = false;
   document.querySelectorAll('[data-move]').forEach(b => b.classList.remove('held'));
 }
 function renderProfiles() {
@@ -138,6 +141,8 @@ function groundShadow(radius, opacity) {
   const mesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 20), material); mesh.rotation.x = -Math.PI / 2; mesh.position.y = .32; scene.add(mesh); return mesh;
 }
 const playerShadow = groundShadow(1.15, .15), axelShadow = groundShadow(.7, .12);
+walkMarker = new THREE.Mesh(new THREE.RingGeometry(.85,1.12,28),new THREE.MeshBasicMaterial({color:'#fff6d1',side:THREE.DoubleSide,transparent:true,opacity:.9,depthWrite:false}));
+walkMarker.rotation.x = -Math.PI/2; walkMarker.visible = false; scene.add(walkMarker);
 const ray = new THREE.Raycaster(), target = new THREE.Vector3(), desiredCamera = new THREE.Vector3(), cameraTarget = new THREE.Vector3(0, 2, 10);
 const fadeMaterials = new Map();
 for (const group of world.occluders) {
@@ -180,7 +185,7 @@ function startGame(name) {
   player.setShirt(PROFILES.find(p => p.id === name).color);
   $('#welcome').hidden = true; $('#hud').hidden = false; $('#child-name').textContent = name;
   changeMode('city', world.spawns.city, true);
-  say(`Welcome, ${name}! I’m Axel. Let’s visit Wonder Academy. Open the map whenever you want help finding a place.`, true);
+  say(`Welcome, ${name}! I’m Axel. Tap the ground to walk, or use the arrow buttons. Let’s find Wonder Academy on the map.`, true);
   syncSound(); updateMission();
 }
 function changeMode(next, spawn = world.spawns[next], immediate = false) {
@@ -398,7 +403,7 @@ function act(action) {
 $('#action-btn').onclick = () => act(nearest?.action);
 $('#jump-btn').onclick = () => { if(started&&!dialog.open&&!ride)input.jump=true; };
 document.querySelectorAll('[data-move]').forEach(button => {
-  button.addEventListener('pointerdown',event=>{if(!started||dialog.open||ride)return;event.preventDefault();input[button.dataset.move]=true;button.classList.add('held');try{button.setPointerCapture(event.pointerId);}catch{}});
+  button.addEventListener('pointerdown',event=>{if(!started||dialog.open||ride)return;event.preventDefault();autoPath=[];autoRing=null;walkMarker.visible=false;input[button.dataset.move]=true;button.classList.add('held');try{button.setPointerCapture(event.pointerId);}catch{}});
   const release=()=>{input[button.dataset.move]=false;button.classList.remove('held');};
   for(const type of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(type,release);
   button.addEventListener('contextmenu',event=>event.preventDefault());
@@ -408,7 +413,7 @@ addEventListener('keydown',event=>{
   if(!started||document.activeElement?.tagName==='SELECT')return;
   const key=event.key.toLowerCase();
   if(dialog.open)return;
-  if(keyMap[key]){event.preventDefault();input[keyMap[key]]=true;}
+  if(keyMap[key]){event.preventDefault();autoPath=[];autoRing=null;walkMarker.visible=false;input[keyMap[key]]=true;}
   else if(key===' '){event.preventDefault();if(!event.repeat&&!ride)input.jump=true;}
   else if(!event.repeat&&key==='e'){event.preventDefault();act(nearest?.action);}
   else if(!event.repeat&&key==='m'){event.preventDefault();openMap();}
@@ -417,6 +422,28 @@ addEventListener('keydown',event=>{
 addEventListener('keyup',event=>{const key=event.key.toLowerCase();if(keyMap[key])input[keyMap[key]]=false;});
 addEventListener('blur',()=>{resetInput();stopSpeech();});
 document.addEventListener('visibilitychange',()=>{resetInput();stopSpeech();lastTime=performance.now();});
+
+// Tap a visible patch of ground and find a safe walking route around buildings.
+// Direction buttons always take over immediately; opening a panel cancels walking.
+const groundPlane = new THREE.Plane(new THREE.Vector3(0,1,0),-.3);
+const walkRay = new THREE.Raycaster(); let pointerStart = null;
+engine.canvas.addEventListener('pointerdown',event=>{pointerStart={x:event.clientX,y:event.clientY};});
+engine.canvas.addEventListener('pointerup',event=>{
+  if(!started||dialog.open||ride||!pointerStart)return;
+  if(Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>12){pointerStart=null;return;}
+  pointerStart=null;
+  const rect=engine.canvas.getBoundingClientRect();const x=event.clientX-rect.left,y=event.clientY-rect.top;
+  walkRay.setFromCamera(new THREE.Vector2(x/rect.width*2-1,1-y/rect.height*2),camera);
+  const point=walkRay.ray.intersectPlane(groundPlane,new THREE.Vector3());if(!point)return;
+  let destination={x:point.x,z:point.z};autoRing=null;
+  if(mode==='recess'){
+    let closest=34;
+    for(const ring of world.rings){if(ringSet.has(ring.id))continue;const p=ring.mesh.getWorldPosition(new THREE.Vector3()).project(camera);const d=Math.hypot((p.x*.5+.5)*rect.width-x,(.5-p.y*.5)*rect.height-y);if(d<closest){closest=d;destination={x:ring.x,z:ring.z};autoRing=ring;}}
+  }
+  const route=findPath(position,destination,world.colliders[mode],world.bounds[mode],.8);
+  if(!route.length){toast('Choose an open path or use the map to travel.');return;}
+  autoPath=route;const last=route[route.length-1];walkMarker.position.set(last.x,.36,last.z);walkMarker.visible=true;
+});
 
 function updateMission() {
   let title,description,count=0,total=1;
@@ -485,7 +512,7 @@ function updateCamera(dt) {
 }
 function animateFrame(now) {
   requestAnimationFrame(animateFrame);
-  const dt=Math.min(.05,Math.max(0,(now-(lastTime||now))/1000));lastTime=now;
+  const dt=Math.min(.12,Math.max(0,(now-(lastTime||now))/1000));lastTime=now;
   if(document.hidden)return;
   const paused=dialog.open||!started;elapsed+=dt;
   let moving=false;
@@ -494,12 +521,17 @@ function animateFrame(now) {
     else{
       const axis=normalizeMovement((input.right?1:0)-(input.left?1:0),(input.down?1:0)-(input.up?1:0));
       const indoor=mode==='hallway'||mode==='classroom';
-      const dx=indoor?axis.x:axis.x*.899+axis.z*.438,dz=indoor?axis.z:axis.z*.899-axis.x*.438;
+      let dx=indoor?axis.x:axis.x*.899+axis.z*.438,dz=indoor?axis.z:axis.z*.899-axis.x*.438;
       const speed=mode==='city'?13:mode==='recess'?10:8;
-      const next=moveWithCollisions(position,dx*speed*dt,dz*speed*dt,world.colliders[mode],world.bounds[mode],.8);
+      let distance=speed*dt;
+      if(autoPath.length){const nextPoint=autoPath[0];const gap=Math.hypot(nextPoint.x-position.x,nextPoint.z-position.z);if(gap<.15){autoPath.shift();if(!autoPath.length){walkMarker.visible=false;if(autoRing&&autoRing.y>2&&!ringSet.has(autoRing.id))say('You’re under a high ring. Press Jump to reach it!',true);autoRing=null;}}if(autoPath.length){const p=autoPath[0],length=Math.hypot(p.x-position.x,p.z-position.z);dx=(p.x-position.x)/length;dz=(p.z-position.z)/length;distance=Math.min(distance,length);}}
+      const next=moveWithCollisions(position,dx*distance,dz*distance,world.colliders[mode],world.bounds[mode],.8);
       moving=Math.hypot(next.x-position.x,next.z-position.z)>.001;position=next;
       if(moving){const desired=Math.atan2(dx,dz);heading+=Math.atan2(Math.sin(desired-heading),Math.cos(desired-heading))*Math.min(1,dt*12);}
-      jump=stepJump(jump,dt,input.jump);input.jump=false;collectRings();
+      // Substeps keep the jump arc consistent on slower compatibility devices.
+      const jumpSteps=Math.max(1,Math.ceil(dt/.04));
+      for(let step=0;step<jumpSteps;step++)jump=stepJump(jump,dt/jumpSteps,step===0&&input.jump);
+      input.jump=false;collectRings();
     }
   }
   if(!started)position={x:0,z:18};
@@ -517,7 +549,7 @@ function animateFrame(now) {
   world.root.updateMatrixWorld();updateCamera(dt);
   if(now-lastHUD>120){updateHUD();lastHUD=now;}
   const interval=engine.kind==='compatibility'?1000/24:0;
-  if(now-lastDraw>=interval){engine.render(scene,camera);lastDraw=now;}
+  if(now-lastDraw>=interval){engine.render(scene,camera);lastDraw=now;$('#world').dataset.renderMs=engine.stats.frameMs.toFixed(1);}
 }
 
 // Readiness follows a successful render, not merely completion of character selection.
