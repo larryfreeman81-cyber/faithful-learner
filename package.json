@@ -1,0 +1,11 @@
+{
+  "name": "wonder-city-adventure",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "check": "node --check game/app.js && node --check game/world.js && node --check game/characters.js && node --check game/renderer.js && node --check game/core.js && node --check game/content.js",
+    "start": "python3 -m http.server 8080"
+  }
+}

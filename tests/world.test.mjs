@@ -1,0 +1,210 @@
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import * as THREE from '../game/vendor/three.module.min.js';
+import { createWorld } from '../game/world.js';
+import { createChild, createTeacher, createAxel } from '../game/characters.js';
+import { moveWithCollisions, stepJump } from '../game/core.js';
+
+const world = createWorld();
+const modes = ['city', 'hallway', 'classroom', 'recess'];
+const PLAYER_RADIUS = 0.75;
+const PICKUP_CENTER = 0.9;
+const PICKUP_VERTICAL_TOLERANCE = 0.65;
+after(() => world.dispose());
+
+function openPoint(point, mode) {
+  const bounds = world.bounds[mode];
+  return point.x >= bounds.minX + PLAYER_RADIUS && point.x <= bounds.maxX - PLAYER_RADIUS
+    && point.z >= bounds.minZ + PLAYER_RADIUS && point.z <= bounds.maxZ - PLAYER_RADIUS
+    && world.colliders[mode].every(box => Math.abs(point.x - box.x) >= box.w / 2 + PLAYER_RADIUS - 1e-8
+      || Math.abs(point.z - box.z) >= box.d / 2 + PLAYER_RADIUS - 1e-8);
+}
+
+// A one-unit four-neighbour flood fill checks the whole connected walking area.
+// Reconstructed routes are then checked with the real swept movement helper;
+// passing a coarse grid alone must not permit walking through a thin wall.
+function navigation(mode) {
+  const bounds = world.bounds[mode];
+  const minX = Math.ceil(bounds.minX + PLAYER_RADIUS);
+  const maxX = Math.floor(bounds.maxX - PLAYER_RADIUS);
+  const minZ = Math.ceil(bounds.minZ + PLAYER_RADIUS);
+  const maxZ = Math.floor(bounds.maxZ - PLAYER_RADIUS);
+  const width = maxX - minX + 1;
+  const height = maxZ - minZ + 1;
+  const size = width * height;
+  const open = new Uint8Array(size);
+  const previous = new Int32Array(size).fill(-1);
+  const queue = new Int32Array(size);
+  const point = index => ({ x: minX + index % width, z: minZ + Math.floor(index / width) });
+  const index = point => (Math.round(point.z) - minZ) * width + Math.round(point.x) - minX;
+  for (let i = 0; i < size; i++) open[i] = openPoint(point(i), mode) ? 1 : 0;
+  const first = index(world.spawns[mode]);
+  assert.ok(open[first], `${mode} spawn must lie on the open navigation grid`);
+  previous[first] = first;
+  queue[0] = first;
+  let head = 0, tail = 1;
+  while (head < tail) {
+    const current = queue[head++];
+    const x = current % width, z = Math.floor(current / width);
+    const neighbours = [];
+    if (x > 0) neighbours.push(current - 1);
+    if (x + 1 < width) neighbours.push(current + 1);
+    if (z > 0) neighbours.push(current - width);
+    if (z + 1 < height) neighbours.push(current + width);
+    for (const next of neighbours) {
+      if (open[next] && previous[next] === -1) {
+        previous[next] = current;
+        queue[tail++] = next;
+      }
+    }
+  }
+  return {
+    visited: tail,
+    routeTo(target) {
+      const last = index(target);
+      assert.ok(last >= 0 && last < size && previous[last] !== -1,
+        `${mode}: ${target.id || target.label || JSON.stringify(target)} is unreachable from the spawn`);
+      const route = [];
+      for (let current = last; current !== first; current = previous[current]) route.push(point(current));
+      route.reverse();
+      let actual = { ...world.spawns[mode] };
+      for (const next of route) {
+        const moved = moveWithCollisions(actual, next.x - actual.x, next.z - actual.z,
+          world.colliders[mode], bounds, PLAYER_RADIUS);
+        assert.ok(Math.hypot(moved.x - next.x, moved.z - next.z) < 1e-6,
+          `${mode}: collision blocks a route to ${target.id || target.label} near ${JSON.stringify(next)}`);
+        actual = moved;
+      }
+      return actual;
+    },
+  };
+}
+
+const routes = Object.fromEntries(modes.map(mode => [mode, navigation(mode)]));
+
+test('four distinct scenes have finite bounds, safe spawns, and only city starts visible', () => {
+  assert.deepEqual(Object.keys(world.scenes).sort(), [...modes].sort());
+  assert.equal(new Set(Object.values(world.scenes)).size, 4);
+  for (const mode of modes) {
+    const bounds = world.bounds[mode];
+    assert.ok(Object.values(bounds).every(Number.isFinite), `${mode} has invalid bounds`);
+    assert.ok(bounds.maxX - bounds.minX > 10 && bounds.maxZ - bounds.minZ > 10);
+    assert.ok(openPoint(world.spawns[mode], mode), `${mode} spawn overlaps a wall or boundary`);
+    assert.equal(world.scenes[mode].visible, mode === 'city');
+    assert.ok(routes[mode].visited > 100, `${mode} spawn is trapped in a tiny area`);
+  }
+});
+
+for (const mode of modes) {
+  test(`${mode}: every advertised interaction has a collision-free walking route`, () => {
+    const interactions = world.interactables.filter(item => item.mode === mode);
+    assert.ok(interactions.length > 0);
+    for (const item of interactions) {
+      assert.ok(openPoint(item, mode), `${item.id} is inside an obstacle`);
+      routes[mode].routeTo(item);
+    }
+  });
+}
+
+test('every map destination is a safe and reachable fast-travel arrival', () => {
+  assert.ok(world.landmarks.length >= 5);
+  for (const landmark of world.landmarks) {
+    assert.ok(openPoint(landmark, 'city'), `${landmark.label} arrival overlaps a wall`);
+    routes.city.routeTo(landmark);
+  }
+});
+
+test('all eight recess rings are reachable; elevated rings can be collected by jumping', () => {
+  assert.equal(world.rings.length, 8);
+  assert.equal(new Set(world.rings.map(ring => ring.id)).size, 8);
+  const heights = [];
+  let jump = { height: 0, velocity: 0, grounded: true };
+  for (let frame = 0; frame < 140; frame++) {
+    jump = stepJump(jump, 1 / 120, frame === 0);
+    heights.push(jump.height + PICKUP_CENTER);
+  }
+  const highestPickup = Math.max(...heights);
+  let requiresJump = 0;
+  for (const ring of world.rings) {
+    assert.ok(openPoint(ring, 'recess'), `${ring.id} is inside an obstacle`);
+    routes.recess.routeTo(ring);
+    // Check the highest bob position, not only its base coordinate.
+    assert.ok(ring.y + 0.09 - highestPickup < PICKUP_VERTICAL_TOLERANCE,
+      `${ring.id} is higher than the character can collect`);
+    assert.ok(heights.some(y => Math.abs(y - ring.y) < PICKUP_VERTICAL_TOLERANCE));
+    if (ring.y - 0.09 - PICKUP_CENTER > PICKUP_VERTICAL_TOLERANCE) requiresJump++;
+  }
+  assert.ok(requiresJump >= 2, 'the course needs at least two genuine jump pickups');
+});
+
+test('the four garden plants can all be approached without crossing the pond or buildings', () => {
+  assert.equal(world.plants.length, 4);
+  assert.equal(new Set(world.plants.map(plant => plant.id)).size, 4);
+  for (const plant of world.plants) routes.city.routeTo(plant);
+});
+
+test('world geometry and animations produce finite mesh coordinates and transforms', () => {
+  for (const time of [0, 1.25, 12, 300]) {
+    for (const animation of world.animations) animation(time, 1 / 60);
+    world.root.updateMatrixWorld(true);
+    world.root.traverse(object => {
+      assert.ok(object.matrixWorld.elements.every(Number.isFinite), `invalid transform on ${object.name}`);
+      if (object.isMesh) {
+        const positions = object.geometry.getAttribute('position');
+        assert.ok(positions?.count > 0, 'rendered geometry must contain vertices');
+        assert.ok(positions.array.every(Number.isFinite), 'geometry contains NaN or Infinity');
+      }
+    });
+  }
+});
+
+test('character animation preserves externally controlled roots and remains finite in every pose', () => {
+  for (const [name, create] of Object.entries({ child: createChild, teacher: createTeacher, axel: createAxel })) {
+    const character = create();
+    character.root.position.set(8, 2, -3);
+    character.root.rotation.y = 1.21;
+    const before = {
+      position: character.root.position.toArray(),
+      quaternion: character.root.quaternion.toArray(),
+      scale: character.root.scale.toArray(),
+    };
+    for (let frame = 0; frame < 240; frame++) {
+      if (name === 'axel') character.animate(frame / 60, 1 / 60, frame < 120);
+      else character.animate({ time: frame / 60, dt: 1 / 60, moving: frame < 60,
+        jumping: frame >= 60 && frame < 90, speaking: frame >= 120, seated: frame >= 180 });
+      character.root.updateMatrixWorld(true);
+      character.root.traverse(object => assert.ok(object.matrixWorld.elements.every(Number.isFinite), `${name} pose is invalid`));
+    }
+    assert.deepEqual(character.root.position.toArray(), before.position);
+    assert.deepEqual(character.root.quaternion.toArray(), before.quaternion);
+    assert.deepEqual(character.root.scale.toArray(), before.scale);
+  }
+});
+
+test('human eye pupils and Axel eye highlights face the +Z movement convention', () => {
+  for (const [name, create] of Object.entries({ child: createChild, teacher: createTeacher, axel: createAxel })) {
+    const character = create();
+    character.root.updateMatrixWorld(true);
+    const eyeColor = name === 'axel' ? 'fffaf0' : '302a35';
+    const eyeCenters = [];
+    character.root.traverse(object => {
+      if (object.isMesh && object.material.color?.getHexString() === eyeColor) {
+        const center = object.getWorldPosition(new THREE.Vector3());
+        if (name === 'axel' || center.y > 3) eyeCenters.push(center);
+      }
+    });
+    assert.equal(eyeCenters.length, 2, `${name} needs two visible eyes`);
+    assert.ok(eyeCenters.every(center => center.z > 0.5), `${name} faces away from +Z`);
+  }
+});
+
+test('world and character modules load graphics from the shipped local library', async () => {
+  for (const filename of ['world.js', 'characters.js']) {
+    const source = await readFile(new URL(`../game/${filename}`, import.meta.url), 'utf8');
+    assert.match(source, /from ['"]\.\/vendor\/three\.module\.min\.js['"]/);
+    assert.doesNotMatch(source, /(?:from\s*|import\s*\()\s*['"]https?:/);
+    assert.doesNotMatch(source, /(?:TextureLoader|GLTFLoader|FileLoader)\s*\(/,
+      'these procedural scenes must not acquire an undeclared remote asset dependency');
+  }
+});
