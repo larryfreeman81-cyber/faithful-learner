@@ -1,1 +1,44 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wonder City device preview</title><style>body{margin:0;background:#dce5dd;color:#234c41;font:15px system-ui}header{padding:14px 20px;display:flex;gap:15px;align-items:center;background:#fffcf2}select{font:inherit;padding:8px}main{padding:20px;overflow:auto}iframe{display:block;border:0;box-shadow:0 5px 25px #234c4133;background:#bfe5e9}a{color:#234c41}</style></head><body><header><b>Wonder City device preview</b><label>Screen <select id="device"><option value="390,844">Phone · 390 × 844</option><option value="375,568">Small phone · 375 × 568</option><option value="812,375">Landscape · 812 × 375</option><option value="1280,800">Desktop · 1280 × 800</option></select></label><a href="../next.html?preview=1">Open full preview</a><small>Separate test progress</small></header><main><iframe id="game-preview" title="Wonder City game preview" src="../next.html?preview=1" width="390" height="844" allow="autoplay"></iframe></main><script>document.querySelector('#device').onchange=e=>{const[w,h]=e.target.value.split(',');const frame=document.querySelector('#game-preview');frame.width=w;frame.height=h;};</script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Wonder City device preview</title>
+  <style>
+    body{margin:0;background:#dce5dd;color:#234c41;font:15px system-ui}
+    header{padding:14px 20px;display:flex;gap:15px;align-items:center;background:#fffcf2}
+    select{font:inherit;padding:8px}main{padding:20px;overflow:auto}
+    iframe{display:block;border:0;box-shadow:0 5px 25px #234c4133;background:#bfe5e9}
+    a{color:#234c41}
+  </style>
+</head>
+<body>
+  <header>
+    <b>Wonder City device preview</b>
+    <label>Screen <select id="device">
+      <option value="390,844">Phone · 390 × 844</option>
+      <option value="375,568">Small phone · 375 × 568</option>
+      <option value="812,375">Landscape · 812 × 375</option>
+      <option value="1280,800">Desktop · 1280 × 800</option>
+    </select></label>
+    <a id="full-preview">Open full preview</a>
+    <small>Separate test progress</small>
+  </header>
+  <main>
+    <iframe id="game-preview" title="Wonder City game preview" width="390" height="844" allow="autoplay"></iframe>
+  </main>
+  <script>
+    const frame = document.querySelector('#game-preview');
+    const preview = new URL('../next.html', location.href);
+    preview.searchParams.set('preview', '1');
+    preview.searchParams.set('release', new URLSearchParams(location.search).get('release') || String(Date.now()));
+    frame.src = preview.href;
+    document.querySelector('#full-preview').href = preview.href;
+    document.querySelector('#device').onchange = event => {
+      const [width, height] = event.target.value.split(',');
+      frame.width = width;
+      frame.height = height;
+    };
+  </script>
+</body>
+</html>
