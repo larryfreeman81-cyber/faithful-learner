@@ -39,8 +39,13 @@ library from a separate CDN during play.
 python3 -m http.server 8080
 ```
 
-Open `http://localhost:8080/next.html` for the release preview. The production
-entry pages are `index.html` and `4d.html`.
+Open `http://localhost:8080/` to play. The primary entry page is `index.html`;
+`4d.html` remains a compatible entry point for existing bookmarks. Both contain
+the same tested game as `next.html`, which remains available as a preview route.
+
+Open `http://localhost:8080/tests/browser.html` for the device preview. It displays
+the game inside a selectable phone, small-phone, landscape, or desktop viewport
+to check controls and panels at different screen sizes.
 
 ### Verify
 
@@ -78,7 +83,10 @@ this mode for testing. It uses simpler lighting and shadows.
 - `game/content.js`: learning profiles and question banks.
 - `game/style.css`: responsive controls and panels.
 - `tests/`: behavior and scene-route tests.
-- `archive/`: earlier versions retained for reference.
+- `tests/browser.html`: selectable device sizes for the game preview.
+- `archive/faithful-learner-v1.html`: the previous `index.html`, preserved unchanged.
+- `archive/wonder-city-v1.html`: the previous `4d.html`, preserved unchanged.
+- `archive/living-atlas-legacy.html`: the earlier Living Atlas game and startup fallback.
 
 ### Progress and privacy
 
