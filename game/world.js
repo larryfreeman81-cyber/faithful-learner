@@ -231,10 +231,24 @@ export function createWorld() {
   for (const [x, z, s] of [[-92,-79,1.1],[-39,-76,1.4],[-94,-37,1],[-40,-48,1.25],[-43,-23,.9],[-76,-81,1]]) tree(city, x, z, s);
   sign(city, 'DISCOVERY PARK', -65, 5.2, -19, 24, 2.7, '#38715b');
   for (const [i, x, z] of [[0,-72,-45],[1,-58,-45],[2,-72,-55],[3,-58,-55]]) {
-    const p = group(city, x, z); cylinder(p, 0, .65, 0, 1.55, 1.1, '#c58e65'); cylinder(p, 0, 1.3, 0, .16, 1.2, '#55835c');
+    const p = group(city, x, z);
+    const pot = cylinder(p, 0, .65, 0, 1.55, 1.1, '#c58e65');
+    cylinder(p, 0, 1.22, 0, 1.35, .08, '#775a43');
+    cylinder(p, 0, 1.3, 0, .16, 1.2, '#55835c');
     sphere(p, -.4, 1.65, 0, .6, '#83b976', [1.3,.5,.6]); sphere(p, .4, 1.95, 0, .6, '#71a965', [1.3,.5,.6]);
-    const bloom = sphere(p, 0, 2.35, 0, .5, ['#ecc56d','#d98587','#b99dcf','#f2dfb2'][i]);
-    p.userData.bloom = bloom; plants.push({ mesh:p, x, z, id:'plant-'+i });
+    // Watering grows only the flower. Its planter and collision footprint remain
+    // fixed, so the child can stand beside it without being swallowed by it.
+    const bloom = group(p, 0, 0); bloom.position.y = 2.35;
+    const petalColor = ['#ecc56d','#d98587','#b99dcf','#f2dfb2'][i];
+    for (let petal = 0; petal < 5; petal++) {
+      const angle = petal * Math.PI * 2 / 5;
+      sphere(bloom, Math.cos(angle) * .42, Math.sin(angle) * .42, 0, .34, petalColor, [1,1,.65]);
+    }
+    sphere(bloom, 0, 0, .2, .27, '#f3cf6c');
+    collider('city', x, z, 3.3, 3.3);
+    const approach = { x, z: z + 3.1 };
+    p.userData.bloom = bloom;
+    plants.push({ mesh:p, bloom, pot, approach, x, z, id:'plant-'+i });
   }
   bench(city, -86, -27); beacon(city, -65, -38, '#b1e792');
 
@@ -281,7 +295,7 @@ export function createWorld() {
   }
   sign(hall, 'RECESS →', 8.8, 6.7, -13, 7, 1.5, '#57946e');
   sign(hall, '← CITY', -8, 4.4, 16, 6, 1.5, palette.navy);
-  beacon(hall, 0, -16); beacon(hall, 10, -16, '#b3dc8e');
+  beacon(hall, 0, -16); beacon(hall, 7, -16, '#b3dc8e');
   // Keep the recess action outside the lockers' collision footprint.
   interactables.find(i => i.id === 'hall-recess').x = 7;
   interactables.find(i => i.id === 'hall-recess').z = -16;
@@ -293,7 +307,7 @@ export function createWorld() {
   box(classroom, 0, 5, -19, 34, 10, .6, '#f2e2c3');
   for (const x of [-17, 17]) box(classroom, x, 4.5, 0, .5, 9, 38, '#f2e2c3');
   box(classroom, 0, 6, -18.5, 19, 5.8, .5, palette.wood); box(classroom, 0, 6, -18.15, 17.7, 4.7, .15, '#397c70');
-  sign(classroom, 'EVERY DAY, A DISCOVERY', 0, 6, -17.98, 16.5, 2.3, '#397c70');
+  sign(classroom, 'JUDAH’S CLASSROOM', 0, 6, -17.98, 16.5, 2.3, '#397c70');
   for (const x of [-13, 13]) { box(classroom, x, 6.2, -18.5, 4, 5, .3, '#a9d8e3'); box(classroom, x, 6.2, -18.28, .15, 5, .1, '#fff5dd'); }
   box(classroom, 0, .1, -13.8, 23, .3, 5.5, '#7aafa1');
   for (const z of [-4, 3, 10]) for (const x of [-10, -5, 5, 10]) {

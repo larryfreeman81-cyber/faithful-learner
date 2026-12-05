@@ -5,6 +5,7 @@ import * as THREE from '../game/vendor/three.module.min.js';
 import { createWorld } from '../game/world.js';
 import { createChild, createTeacher, createAxel } from '../game/characters.js';
 import { moveWithCollisions, stepJump } from '../game/core.js';
+import { findPath } from '../game/navigation.js';
 
 const world = createWorld();
 const modes = ['city', 'hallway', 'classroom', 'recess'];
@@ -141,7 +142,7 @@ test('all eight recess rings are reachable; elevated rings can be collected by j
 test('the four garden plants can all be approached without crossing the pond or buildings', () => {
   assert.equal(world.plants.length, 4);
   assert.equal(new Set(world.plants.map(plant => plant.id)).size, 4);
-  for (const plant of world.plants) routes.city.routeTo(plant);
+  for (const plant of world.plants) routes.city.routeTo({ ...plant.approach, id: plant.id });
 });
 
 test('world geometry and animations produce finite mesh coordinates and transforms', () => {
@@ -182,7 +183,7 @@ test('character animation preserves externally controlled roots and remains fini
   }
 });
 
-test('human eye pupils and Axel eye highlights face the +Z movement convention', () => {
+test('explorer and teacher pupils and Axel eye highlights face the +Z movement convention', () => {
   for (const [name, create] of Object.entries({ child: createChild, teacher: createTeacher, axel: createAxel })) {
     const character = create();
     character.root.updateMatrixWorld(true);
@@ -207,4 +208,82 @@ test('world and character modules load graphics from the shipped local library',
     assert.doesNotMatch(source, /(?:TextureLoader|GLTFLoader|FileLoader)\s*\(/,
       'these procedural scenes must not acquire an undeclared remote asset dependency');
   }
+});
+
+// Garden collision and visible-growth regressions.
+const RADIUS = .8;
+function setup(t) {
+  const world = createWorld();
+  t.after(() => world.dispose());
+  return world;
+}
+function clear(world, mode, point) {
+  const bounds = world.bounds[mode];
+  return point.x >= bounds.minX + RADIUS && point.x <= bounds.maxX - RADIUS &&
+    point.z >= bounds.minZ + RADIUS && point.z <= bounds.maxZ - RADIUS &&
+    !world.colliders[mode].some(box => Math.abs(point.x - box.x) < box.w / 2 + RADIUS - 1e-7 && Math.abs(point.z - box.z) < box.d / 2 + RADIUS - 1e-7);
+}
+
+test('garden planters stop the child outside the pot without trapping movement', t => {
+  const world = setup(t);
+  for (const plant of world.plants) {
+    const stopped = moveWithCollisions(plant.approach, 0, -8, world.colliders.city, world.bounds.city, RADIUS);
+    assert.ok(stopped.z - plant.z >= 2.4, `${plant.id}: walking must stop outside the planter`);
+    assert.ok(Math.hypot(stopped.x - plant.x, stopped.z - plant.z) < 4.4, `${plant.id}: Water remains in reach`);
+    const backedAway = moveWithCollisions(stopped, 0, 2, world.colliders.city, world.bounds.city, RADIUS);
+    assert.ok(backedAway.z > stopped.z + 1.9, `${plant.id}: the child can walk away`);
+  }
+});
+
+test('all four flowers have reachable tap destinations within watering distance', t => {
+  const world = setup(t);
+  const start = world.landmarks.find(place => place.id === 'park');
+  assert.equal(world.plants.length, 4);
+  for (const plant of world.plants) {
+    assert.ok(clear(world, 'city', plant.approach), `${plant.id}: clear standing space`);
+    const route = findPath(start, plant.approach, world.colliders.city, world.bounds.city, RADIUS);
+    assert.ok(route.length > 0, `${plant.id}: a walking route exists`);
+    assert.ok(route.every(point => clear(world, 'city', point)), `${plant.id}: every waypoint is outside obstacles`);
+    const end = route.at(-1);
+    assert.ok(Math.hypot(end.x - plant.x, end.z - plant.z) < 4.4, `${plant.id}: route finishes within watering reach`);
+  }
+});
+
+test('flower growth changes the bloom while the planter stays the same size', t => {
+  const world = setup(t);
+  for (const plant of world.plants) {
+    assert.equal(plant.mesh.userData.bloom, plant.bloom, 'legacy bloom reference points to the independent flower');
+    const before = new THREE.Box3().setFromObject(plant.pot);
+    const flowerBefore = new THREE.Box3().setFromObject(plant.bloom).getSize(new THREE.Vector3());
+    plant.bloom.scale.setScalar(1.35);
+    const after = new THREE.Box3().setFromObject(plant.pot);
+    const flowerAfter = new THREE.Box3().setFromObject(plant.bloom).getSize(new THREE.Vector3());
+    assert.ok(before.equals(after), `${plant.id}: planter geometry must not grow`);
+    assert.deepEqual(plant.mesh.scale.toArray(), [1, 1, 1], `${plant.id}: whole plant remains fixed`);
+    assert.ok(flowerAfter.x > flowerBefore.x && flowerAfter.y > flowerBefore.y, `${plant.id}: visible flower grows`);
+  }
+});
+
+test('every school, classroom, and playground interaction remains reachable', t => {
+  const world = setup(t);
+  for (const point of world.interactables) {
+    assert.ok(clear(world, point.mode, point), `${point.id}: interaction point is clear`);
+    const route = findPath(world.spawns[point.mode], point, world.colliders[point.mode], world.bounds[point.mode], RADIUS);
+    assert.ok(route.length > 0, `${point.id}: reachable from scene entrance`);
+  }
+  for (const ring of world.rings) {
+    assert.ok(clear(world, 'recess', ring), `${ring.id}: ring can be approached`);
+    assert.ok(findPath(world.spawns.recess, ring, world.colliders.recess, world.bounds.recess, RADIUS).length > 0, `${ring.id}: playground route stays open`);
+  }
+});
+
+test('the river blocks walking on water while all three bridges remain open', t => {
+  const world = setup(t);
+  for (const z of [-110, 0, 110]) {
+    const route = findPath({ x: 138, z }, { x: 194, z }, world.colliders.city, world.bounds.city, RADIUS);
+    assert.ok(route.length > 0, `bridge at ${z} has a safe route across`);
+    assert.deepEqual(route.at(-1), { x: 194, z });
+  }
+  const stopped = moveWithCollisions({ x: 138, z: 50 }, 42, 0, world.colliders.city, world.bounds.city, RADIUS);
+  assert.ok(stopped.x < 145, 'walking beside a bridge stops at the river edge');
 });

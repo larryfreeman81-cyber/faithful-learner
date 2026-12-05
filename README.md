@@ -2,7 +2,7 @@
 
 Interactive family learning library for Asher, Joseph and Caleb. No private child records are stored in this public repository.
 
-## Wonder City 2.0
+## Wonder City 2.1
 
 A static, browser-based educational adventure. Explore with Axel the axolotl,
 visit Wonder Academy, complete short lessons, and play in the school playground.
@@ -19,10 +19,14 @@ Production site: https://wonder-city-adventure.onrender.com/
   Park, Story Library, River Walk, or the playground.
 - Pause opens learning level, sound, and profile controls.
 
-The school has separate hallway, classroom, and recess spaces. Reading, math,
+The school has separate hallway, classroom, and recess spaces. Judah the Lion,
+wearing a plain forehead wrap, teaches in the classroom; Axel remains the
+exploration companion. Reading, math,
 science, and geography have 48 questions across two selectable levels. Lessons
 use three questions, explanations, optional device speech, and an explicit Next
-button. Incorrect answers never deduct progress. A correct question or passport
+button. All 48 questions have local SVG teaching illustrations. Spoken questions
+include every displayed choice; choices and practice questions vary between lessons.
+Closing a lesson keeps a resumable draft for the current visit. Incorrect answers never deduct progress. A correct question or passport
 stamp is rewarded only once.
 
 Recess includes an eight-ring route with two jumping pickups, a slide ride, a
@@ -45,7 +49,8 @@ the same tested game as `next.html`, which remains available as a preview route.
 
 Open `http://localhost:8080/tests/browser.html` for the device preview. It displays
 the game inside a selectable phone, small-phone, landscape, or desktop viewport
-to check controls and panels at different screen sizes.
+to check controls and panels at different screen sizes. Its `?preview=1` links
+use separate test progress and do not change children's real passports.
 
 ### Verify
 
@@ -81,6 +86,10 @@ this mode for testing. It uses simpler lighting and shadows.
 - `game/core.js`: pure movement, collision, and persistence functions.
 - `game/navigation.js`: bounded pathfinding for tap-to-walk routes.
 - `game/content.js`: learning profiles and question banks.
+- `game/learning.js`: varied question selection and complete spoken choices.
+- `game/lesson-visuals.js`: accessible local illustrations and question hints.
+- `scripts/prepare-release.mjs`: versioned asset preparation and entry-page promotion.
+- `releases/`: published asset snapshots, kept unchanged once prepared.
 - `game/style.css`: responsive controls and panels.
 - `tests/`: behavior and scene-route tests.
 - `tests/browser.html`: selectable device sizes for the game preview.
@@ -91,7 +100,9 @@ this mode for testing. It uses simpler lighting and shadows.
 ### Progress and privacy
 
 Progress lives only in this browser's `localStorage`, under
-`wonder-city.progress.v1`. It includes each profile's difficulty, completed
+`wonder-city.progress.v1`, with a merged backup at `wonder-city.progress.v1.backup`.
+Earned work is merged across tabs and recovered if an older open game writes a
+stale save. It includes each profile's difficulty, completed
 question IDs, stamps, and visited destinations, plus the sound preference.
 There are no accounts, analytics, chats, purchases, or server-stored child
 records. Clearing browser site data removes saved progress. If storage is
@@ -105,3 +116,16 @@ build command does not compile assets; run both verification commands before
 publishing. Save a preview route before replacing the entry pages, wait for the
 specific Render deploy to become `live`, and verify the served files and the
 actual game flow. A queued or building deploy is not a completed release.
+
+Run `npm run release:preview` to copy game assets into `releases/<version>/`
+and point `next.html` at that version. Deploy only the new release folder and
+preview page for browser review; existing production assets remain intact.
+After verification, run `npm run release:promote` to update `index.html` and
+`4d.html` together. The script refuses to overwrite an existing release with
+different assets: change the version in package.json and app.js first. This
+keeps cached entry pages paired with their original graphics and code.
+
+The Help button explains movement and offers a safe return to the current
+scene's starting point. Playground help can guide children to a remaining
+ring; garden guidance stops beside solid planters, and only flowers grow
+when watered. Both activities can be replayed without duplicate rewards.

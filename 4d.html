@@ -4,44 +4,45 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#195d50">
-  <meta name="description" content="Explore Wonder City with Axel the axolotl. Visit Wonder Academy, learn with your teacher, and play in the playground.">
+  <meta name="description" content="Explore Wonder City with Axel the axolotl. Learn with Judah the Lion at Wonder Academy, help the garden grow, and play at recess.">
   <title>Wonder City — A Learning Adventure</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23195d50'/%3E%3Cpath d='M14 45V26l18-13 18 13v19H37V33H27v12z' fill='%23ffda88'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./game/style.css?v=2.0.0">
+  <link rel="stylesheet" href="./releases/2.1.2/style.css">
 </head>
 <body>
   <main id="world" tabindex="-1" aria-label="Wonder City adventure world"></main>
   <div id="scene-wash" aria-hidden="true"></div>
   <section id="hud" hidden aria-label="Game controls">
     <header class="topbar">
-      <a class="brand" href="#" id="home-btn" aria-label="Choose explorer"><span class="brand-mark" data-icon="home"></span><span>Wonder City<small>WITH AXEL</small></span></a>
+      <a class="brand" href="#" id="home-btn" aria-label="Open adventure menu" aria-controls="dialog" title="Adventure menu"><span class="brand-mark" data-icon="home"></span><span>Wonder City<small>WITH AXEL</small></span></a>
       <div class="location-pill"><span class="sun-dot"></span><span id="place-name">Town Square</span><span class="separator">·</span><span id="child-name"></span></div>
       <nav class="top-actions" aria-label="Adventure menu">
-        <button id="passport-btn" class="pill" aria-label="Open adventure passport"><span data-icon="star"></span><b id="star-count">0</b><span class="desktop-label">stars</span></button>
-        <button id="map-btn" class="icon-btn" aria-label="Open city map" title="City map (M)"><span data-icon="map"></span></button>
+        <button id="passport-btn" class="pill" aria-label="Open adventure passport" aria-controls="dialog"><span data-icon="star"></span><b id="star-count">0</b><span class="desktop-label">stars</span></button>
+        <button id="map-btn" class="icon-btn" aria-label="Open city map" aria-controls="dialog" aria-keyshortcuts="M" title="City map (M)"><span data-icon="map"></span></button>
+        <button id="help-btn" class="icon-btn help-btn" aria-label="How to play" aria-controls="dialog" title="How to play"><span aria-hidden="true">?</span></button>
         <button id="sound-btn" class="icon-btn" aria-label="Turn sound off" title="Sound"><span data-icon="sound"></span></button>
-        <button id="pause-btn" class="icon-btn" aria-label="Pause game" title="Pause (Escape)"><span data-icon="pause"></span></button>
+        <button id="pause-btn" class="icon-btn" aria-label="Pause game" aria-controls="dialog" aria-keyshortcuts="Escape" title="Pause (Escape)"><span data-icon="pause"></span></button>
       </nav>
     </header>
     <aside id="mission-card" class="mission-card">
       <div class="eyebrow"><span class="tiny-leaf"></span> YOUR ADVENTURE</div>
       <h2 id="mission-title">Meet your teacher</h2>
       <p id="mission-description">Visit Wonder Academy with Axel.</p>
-      <div id="mission-progress" class="mission-progress"></div>
+      <div id="mission-progress" class="mission-progress" role="img" aria-label="Adventure progress"></div>
       <button id="mission-btn" class="text-btn">Find it on the map <span aria-hidden="true">↗</span></button>
     </aside>
     <div class="mini-map" id="mini-map-wrap"><canvas id="minimap" width="190" height="190" aria-label="Nearby streets and your position"></canvas><span class="map-north">N</span><span id="mini-map-label">TOWN SQUARE</span></div>
     <div id="activity-status" class="activity-status" hidden></div>
-    <div id="companion" class="companion"><span class="axel-portrait" aria-hidden="true"></span><div><b>AXEL</b><p id="axel-message">There’s a whole city to explore. Let’s find Wonder Academy!</p></div><button id="repeat-btn" class="small-icon" aria-label="Hear Axel again"><span data-icon="sound"></span></button></div>
-    <div id="movement" class="movement" aria-label="Movement controls">
-      <button data-move="up" class="move-up" aria-label="Move forward">↑</button>
-      <button data-move="left" class="move-left" aria-label="Move left">←</button>
+    <div id="companion" class="companion"><span class="axel-portrait" aria-hidden="true"></span><div><b>AXEL</b><p id="axel-message" role="status" aria-live="polite" aria-atomic="true">There’s a whole city to explore. Let’s find Wonder Academy!</p></div><button id="repeat-btn" class="small-icon" aria-label="Hear Axel again"><span data-icon="sound"></span></button></div>
+    <div id="movement" class="movement" role="group" aria-label="Movement controls">
+      <button data-move="up" class="move-up" aria-label="Move forward" aria-keyshortcuts="ArrowUp W">↑</button>
+      <button data-move="left" class="move-left" aria-label="Move left" aria-keyshortcuts="ArrowLeft A">←</button>
       <span class="pad-center" aria-hidden="true"></span>
-      <button data-move="right" class="move-right" aria-label="Move right">→</button>
-      <button data-move="down" class="move-down" aria-label="Move backward">↓</button>
+      <button data-move="right" class="move-right" aria-label="Move right" aria-keyshortcuts="ArrowRight D">→</button>
+      <button data-move="down" class="move-down" aria-label="Move backward" aria-keyshortcuts="ArrowDown S">↓</button>
       <span class="control-caption">WASD / ARROWS</span>
     </div>
-    <div class="play-actions"><button id="jump-btn" class="jump-btn"><span data-icon="jump"></span>Jump<small>SPACE</small></button><button id="action-btn" class="action-btn"><span data-icon="hand"></span><span id="action-label">Explore</span><small>E</small></button></div>
+    <div class="play-actions"><button id="jump-btn" class="jump-btn" aria-keyshortcuts="Space"><span data-icon="jump"></span>Jump<small>SPACE</small></button><button id="action-btn" class="action-btn" aria-keyshortcuts="E"><span data-icon="hand"></span><span id="action-label">Explore</span><small>E</small></button></div>
     <div class="bottom-note"><span id="renderer-note"></span><span id="save-note">Progress saved on this device</span></div>
   </section>
   <section id="welcome" class="welcome" aria-labelledby="welcome-title">
@@ -56,7 +57,7 @@
       <p class="welcome-help">Tap the ground to walk, or use the arrow keys and buttons.<br>Press Space to jump. Axel will help you along the way.</p>
     </article>
     <div class="welcome-caption"><span class="axel-portrait" aria-hidden="true"></span><span>“I’ll show you around!”<small>Axel, your adventure companion</small></span></div>
-    <span class="version-label">WONDER CITY · 2.0</span>
+    <span class="version-label">WONDER CITY · 2.1</span>
   </section>
   <div id="transition" class="transition" aria-hidden="true"><span data-icon="home"></span></div>
   <dialog id="dialog" aria-labelledby="dialog-title">
@@ -73,11 +74,11 @@
       document.getElementById('startup-error').hidden = false;
       console.error('Wonder City startup:', error);
     };
-    window.addEventListener('error', function (event) { if (!window.__wonderBooted && event.filename && event.filename.includes('/game/')) window.__wonderError(event.error || event.message); });
+    window.addEventListener('error', function (event) { if (!window.__wonderBooted && event.filename && (event.filename.includes('/game/') || event.filename.includes('/releases/'))) window.__wonderError(event.error || event.message); });
     window.addEventListener('unhandledrejection', function (event) { window.__wonderError(event.reason); });
     setTimeout(function () { if (!window.__wonderBooted) { document.getElementById('loading-status').textContent = 'Still preparing the city. Please keep this page open.'; } }, 10000);
     setTimeout(function () { if (!window.__wonderBooted) window.__wonderError('Startup timed out'); }, 30000);
   </script>
-  <script type="module" src="./game/app.js?v=2.0.0" onerror="window.__wonderError('Game file did not load')"></script>
+  <script type="module" src="./releases/2.1.2/app.js" onerror="window.__wonderError('Game file did not load')"></script>
 </body>
 </html>

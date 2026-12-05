@@ -1,12 +1,14 @@
 import * as THREE from './vendor/three.module.min.js';
-import { PROFILES, SUBJECTS, LESSONS } from './content.js';
-import { loadProgress, saveProgress, awardStamp, completeQuestion, normalizeMovement, stepJump, moveWithCollisions } from './core.js';
-import { createWorld } from './world.js';
-import { createChild, createTeacher, createAxel } from './characters.js';
-import { createRenderer } from './renderer.js';
-import { findPath } from './navigation.js';
+import { PROFILES, SUBJECTS, LESSONS } from './content.js?v=2.1.0';
+import { STORAGE_KEY, loadProgress, persistProgress, mergeProgress, awardStamp, completeQuestion, normalizeMovement, stepJump, moveWithCollisions } from './core.js?v=2.1.0';
+import { createWorld } from './world.js?v=2.1.0';
+import { createChild, createTeacher, createAxel } from './characters.js?v=2.1.0';
+import { createRenderer } from './renderer.js?v=2.1.0';
+import { findPath } from './navigation.js?v=2.1.0';
+import { chooseLessonQuestions, questionReadout } from './learning.js?v=2.1.0';
+import { getLessonVisual, getLessonHint } from './lesson-visuals.js?v=2.1.0';
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.2';
 const $ = selector => document.querySelector(selector);
 const iconPaths = {
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/><path d="M8 7V3h3"/>',
@@ -25,6 +27,7 @@ const iconPaths = {
   compass: '<circle cx="12" cy="12" r="9"/><path d="m16 8-2 6-6 2 2-6z"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   play: '<path d="m8 4 12 8-12 8z"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9 8a3 3 0 0 1 6 0c0 2-3 2-3 4M12 16h.01"/>',
 };
 function icon(name) { return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${iconPaths[name] || iconPaths.star}</svg>`; }
 function applyIcons(parent = document) { parent.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon)); }
@@ -33,15 +36,21 @@ function avatarSVG(color) { return `<svg viewBox="0 0 80 80" aria-hidden="true">
 applyIcons();
 document.querySelectorAll('.axel-portrait').forEach(el => el.innerHTML = axelSVG);
 
-let progress = loadProgress();
+// Device previews use separate saved data so testing never changes a child's
+// real passport. Normal production links always use the original save key.
+const testing = location.pathname.endsWith('/next.html') && new URLSearchParams(location.search).get('preview') === '1';
+const progressStorage = testing ? { getItem: key => localStorage.getItem('preview.' + key), setItem: (key,value) => localStorage.setItem('preview.' + key,value) } : undefined;
+const progressKey = (testing ? 'preview.' : '') + STORAGE_KEY;
+let progress = loadProgress(progressStorage);
 let selected = progress.selectedProfile;
 let started = false, ready = false, queuedProfile = null, welcomeLevelChanged = false;
 let mode = 'city', position = { x: 0, z: 18 }, jump = { height: 0, velocity: 0, grounded: true };
 let elapsed = 0, lastTime = 0, lastDraw = 0, lastHUD = 0, heading = 0;
 let dialogKind = '', activity = '', ride = null, lesson = null, lessonGeneration = 0;
-let speakingUntil = 0, lastSpeech = '', toastTimer = 0, transitioning = false;
+let speakingUntil = 0, lastSpeech = '', toastTimer = 0, transitioning = false, speechToken = 0;
 let ringSet = new Set(), watered = new Set(), nearest = null;
-let autoPath = [], walkMarker = null, autoRing = null;
+let autoPath = [], walkMarker = null, autoRing = null, autoPlant = null;
+const previousLessons = new Map(), lessonDrafts = new Map(), activityDrafts = new Map();
 const visited = new Set();
 const input = { left: false, right: false, up: false, down: false, jump: false };
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -56,8 +65,14 @@ const stamps = [
 ];
 
 function profile() { return progress.profiles[selected]; }
-function persist() {
-  const saved = saveProgress(undefined, progress);
+function persist(preferenceChanges = {}) {
+  const wasSoundOn = progress.soundEnabled;
+  const result = persistProgress(progressStorage, progress, { activeProfile:selected, preferenceChanges });
+  progress = result.progress;
+  const saved = result.saved;
+  profile().visitedDestinations.forEach(id => visited.add(id));
+  if (wasSoundOn && !progress.soundEnabled) stopSpeech();
+  syncSound();
   $('#save-note').textContent = saved ? 'Progress saved on this device' : 'Progress lasts for this visit · saving is unavailable';
   $('#star-count').textContent = profile().stars;
 }
@@ -66,7 +81,7 @@ function toast(message) {
   toastTimer = setTimeout(() => $('#toast').hidden = true, 3600);
 }
 function stopSpeech() {
-  speakingUntil = 0;
+  speakingUntil = 0; speechToken++;
   try { window.speechSynthesis?.cancel(); } catch { /* Captions remain available. */ }
 }
 function speak(message) {
@@ -78,8 +93,9 @@ function speak(message) {
     const voices = window.speechSynthesis.getVoices();
     const voice = voices.find(v => /^en(-|_)/i.test(v.lang) && v.localService) || voices.find(v => /^en/i.test(v.lang));
     if (voice) utterance.voice = voice;
-    utterance.onstart = () => speakingUntil = performance.now() + Math.min(20000, message.length * 90);
-    utterance.onend = utterance.onerror = () => speakingUntil = 0;
+    const token = speechToken;
+    utterance.onstart = () => { if (token === speechToken) speakingUntil = performance.now() + Math.min(60000, message.length * 100); };
+    utterance.onend = utterance.onerror = () => { if (token === speechToken) speakingUntil = 0; };
     window.speechSynthesis.speak(utterance);
   } catch { speakingUntil = 0; }
 }
@@ -95,7 +111,7 @@ function award(id, announce = true) {
 }
 function resetInput() {
   Object.keys(input).forEach(key => input[key] = false);
-  autoPath = []; autoRing = null; if (walkMarker) walkMarker.visible = false;
+  autoPath = []; autoRing = null; autoPlant = null; if (walkMarker) walkMarker.visible = false;
   document.querySelectorAll('[data-move]').forEach(b => b.classList.remove('held'));
 }
 function renderProfiles() {
@@ -123,7 +139,6 @@ const sun = new THREE.DirectionalLight('#fff0d2', 2.25); sun.position.set(-45, 8
 sun.shadow.mapSize.set(1024, 1024); sun.shadow.camera.left = -65; sun.shadow.camera.right = 65; sun.shadow.camera.top = 65; sun.shadow.camera.bottom = -65; sun.shadow.camera.near = 1; sun.shadow.camera.far = 220; sun.shadow.bias = -.0006; sun.shadow.normalBias = .06;
 scene.add(sun, sun.target);
 const world = createWorld(); scene.add(world.root);
-world.plants.forEach(plant => { if (plant.mesh.userData.bloom) plant.mesh.userData.initialBloomScale = plant.mesh.userData.bloom.scale.clone(); });
 const player = createChild({ shirt: PROFILES.find(p => p.id === selected).color }); scene.add(player.root);
 const axel = createAxel(); axel.root.scale.setScalar(.86); scene.add(axel.root);
 const teacher = createTeacher(); teacher.root.position.set(0, .25, -13); world.scenes.classroom.add(teacher.root);
@@ -163,25 +178,30 @@ function openDialog(kind, title, content, eyebrow = 'WONDER CITY') {
   dialog.classList.toggle('lesson-dialog', kind === 'lesson');
   $('#dialog-title').textContent = title; $('#dialog-eyebrow').textContent = eyebrow; $('#dialog-content').innerHTML = content;
   applyIcons(dialog); if (!dialog.open) dialog.showModal();
+  // Replacing a question or menu must not keep the previous panel's scroll.
+  dialog.scrollTop = 0;
   $('#dialog-close').focus({ preventScroll: true });
 }
 function closeDialog() {
+  if (lesson && dialogKind === 'lesson') lessonDrafts.set(selected, lesson);
   resetInput(); stopSpeech(); lessonGeneration++;
   if (dialog.open) dialog.close(); dialogKind = ''; lesson = null;
   $('#world').focus({ preventScroll: true });
 }
 $('#dialog-close').onclick = closeDialog;
 dialog.addEventListener('cancel', event => { event.preventDefault(); closeDialog(); });
-dialog.addEventListener('close', () => { if (!dialog.open) { resetInput(); stopSpeech(); dialogKind = ''; } });
+// All closure goes through closeDialog (including Escape above). A queued native
+// close event must not cancel a route or speech started by the menu's choice.
 
 function startGame(name) {
   if (!ready) { queuedProfile = name; $('#loading-status').textContent = `Getting ready for ${name}…`; return; }
   closeDialog(); selected = name; progress.selectedProfile = name;
   if (welcomeLevelChanged) profile().difficulty = $('#welcome-difficulty').value;
-  welcomeLevelChanged = false; persist();
-  started = true; activity = ''; ringSet = new Set(); watered = new Set(); visited.clear();
+  persist({ selectedProfile:true, difficulty:welcomeLevelChanged }); welcomeLevelChanged = false;
+  const draft = activityDrafts.get(name);
+  started = true; activity = ''; ringSet = new Set(draft?.rings || []); watered = new Set(draft?.plants || []); visited.clear();
   (profile().visitedDestinations || []).forEach(id => visited.add(id));
-  world.rings.forEach(r => r.mesh.visible = true); world.plants.forEach(p => { p.mesh.scale.setScalar(1); if (p.mesh.userData.initialBloomScale) p.mesh.userData.bloom.scale.copy(p.mesh.userData.initialBloomScale); });
+  world.rings.forEach(r => r.mesh.visible = !ringSet.has(r.id)); world.plants.forEach(p => { p.mesh.scale.setScalar(1); p.bloom.scale.setScalar(watered.has(p.id) ? 1.35 : 1); });
   player.setShirt(PROFILES.find(p => p.id === name).color);
   $('#welcome').hidden = true; $('#hud').hidden = false; $('#child-name').textContent = name;
   changeMode('city', world.spawns.city, true);
@@ -199,7 +219,7 @@ function changeMode(next, spawn = world.spawns[next], immediate = false) {
   $('#world').dataset.mode = mode; resize(); updateMission(); updateHUD();
   if (!immediate && !reduceMotion) { $('#transition').classList.add('active'); setTimeout(() => $('#transition').classList.remove('active'), 160); }
   if (next === 'hallway') say('Welcome to Wonder Academy! Walk to the blue classroom door, or use Explore to choose a room.', true);
-  if (next === 'classroom') say('Our teacher is at the front. Walk up the middle aisle and press Talk, or choose a lesson from Explore.', true);
+  if (next === 'classroom') say('Judah the Lion is at the front. Walk up the middle aisle and press Talk, or choose a lesson with the activity button.', true);
   if (next === 'recess') say('Recess time! Collect all eight golden rings. Jump for the two high rings, and try the slide and swings.', true);
 }
 
@@ -207,19 +227,38 @@ function syncSound() {
   $('#sound-btn').innerHTML = icon(progress.soundEnabled ? 'sound' : 'mute');
   $('#sound-btn').setAttribute('aria-label', progress.soundEnabled ? 'Turn sound off' : 'Turn sound on');
 }
-function toggleSound() { progress.soundEnabled = !progress.soundEnabled; if (!progress.soundEnabled) stopSpeech(); syncSound(); persist(); toast(progress.soundEnabled ? 'Sound is on. Captions stay visible.' : 'Sound is off. Keep reading the captions.'); }
+function toggleSound() { progress.soundEnabled = !progress.soundEnabled; if (!progress.soundEnabled) stopSpeech(); persist({ soundEnabled:true }); toast(progress.soundEnabled ? 'Sound is on. Captions stay visible.' : 'Sound is off. Keep reading the captions.'); }
 $('#sound-btn').onclick = toggleSound;
 $('#repeat-btn').onclick = () => speak($('#axel-message').textContent);
 $('#home-btn').onclick = event => { event.preventDefault(); openPause(); };
 $('#pause-btn').onclick = openPause;
+if ($('#help-btn')) $('#help-btn').onclick = openHelp;
+function openHelp() {
+  openDialog('help','Let’s find your way',`<p class="dialog-copy">Axel walks with you. Tap the ground to choose where to go. Your camera follows by itself.</p><div class="help-grid"><p><b>Walk</b>Tap an open place, use the arrow buttons, or press WASD.</p><p><b>Jump</b>Press Jump or Space. Jump beneath the high golden rings.</p><p><b>Use the big button</b>It changes to Talk, Water, Enter, or Play when you get close.</p><p><b>Choose a place</b>The map takes you to school, the park, the library, or recess.</p></div><div class="button-row"><button class="primary-btn" id="help-done">Let’s play</button><button class="secondary-btn" id="help-read">${icon('sound')}Read these tips</button><button class="secondary-btn" id="help-map">${icon('map')}Choose a place</button><button class="secondary-btn" id="help-return">Bring me to a clear spot</button></div>`, 'HOW TO PLAY');
+  $('#help-done').onclick = closeDialog;
+  $('#help-read').onclick = () => speak('Tap the ground to walk. Your camera follows you. Press Jump beneath a high ring. The big action button changes when you are near something to do. Use the map to choose a place.');
+  $('#help-map').onclick = openMap;
+  $('#help-return').onclick = () => { changeMode(mode); say('Here is a clear place to start. Your stars and stamps are still here.',true); };
+}
 function openPause() {
-  openDialog('pause', 'Take a little pause', `<p class="dialog-copy">Your adventure will be here when you’re ready.</p><div class="settings-row"><div><b>Learning level</b><small>Choose the right challenge for ${selected}. You can change this anytime.</small></div><select id="level-setting" aria-label="Learning level"><option value="starter">Starter</option><option value="explorer">Explorer</option></select></div><div class="settings-row"><div><b>Teacher and Axel voices</b><small>Every spoken instruction also appears as text. Voices depend on your device.</small></div><button class="secondary-btn" id="settings-sound">${progress.soundEnabled ? 'Sound on' : 'Sound off'}</button></div><div class="help-grid"><p><b>Move around</b>Arrow keys, WASD, or the four buttons on screen.</p><p><b>Jump and interact</b>Space to jump. E to talk, enter, or play. M opens the map.</p></div><div class="button-row"><button class="primary-btn" id="resume-btn">${icon('play')}Keep exploring</button><button class="secondary-btn" id="switch-profile">Choose another explorer</button></div><p class="map-footnote">Progress is stored on this browser, separately for each explorer. No sign-in is needed. Game version ${VERSION}${engine.kind === 'compatibility' ? ' · Compatibility graphics' : ' · 3D graphics'}.</p>`, 'ADVENTURE PAUSED');
+  openDialog('pause', 'Take a little pause', `<p class="dialog-copy">Your adventure will be here when you’re ready.</p><div class="settings-row"><div><b>Learning level</b><small>Choose the right challenge for ${selected}. You can change this anytime.</small></div><select id="level-setting" aria-label="Learning level"><option value="starter">Starter</option><option value="explorer">Explorer</option></select></div><div class="settings-row"><div><b>Judah and Axel voices</b><small>Every spoken instruction also appears as text. Voices depend on your device.</small></div><button class="secondary-btn" id="settings-sound">${progress.soundEnabled ? 'Sound on' : 'Sound off'}</button></div><div class="help-grid"><p><b>Move around</b>Arrow keys, WASD, or the four buttons on screen.</p><p><b>Jump and interact</b>Space to jump. E to talk, enter, or play. M opens the map.</p></div><div class="button-row"><button class="primary-btn" id="resume-btn">${icon('play')}Keep exploring</button><button class="secondary-btn" id="switch-profile">Choose another explorer</button></div><p class="map-footnote">Progress is stored on this browser, separately for each explorer. No sign-in is needed. Game version ${VERSION}${engine.kind === 'compatibility' ? ' · Compatibility graphics' : ' · 3D graphics'}.</p>`, 'ADVENTURE PAUSED');
   $('#level-setting').value = profile().difficulty;
-  $('#level-setting').onchange = e => { profile().difficulty = e.target.value; persist(); toast(`Learning level: ${e.target.value === 'starter' ? 'Starter' : 'Explorer'}`); };
+  $('#level-setting').onchange = e => { profile().difficulty = e.target.value; persist({ difficulty:true }); toast(`Learning level: ${e.target.value === 'starter' ? 'Starter' : 'Explorer'}`); };
   $('#settings-sound').onclick = () => { toggleSound(); $('#settings-sound').textContent = progress.soundEnabled ? 'Sound on' : 'Sound off'; };
   $('#resume-btn').onclick = closeDialog;
-  $('#switch-profile').onclick = () => { closeDialog(); started = false; resetInput(); ride = null; jump = {height:0,velocity:0,grounded:true}; activity = ''; welcomeLevelChanged = false; renderProfiles(); $('#welcome-difficulty').value = profile().difficulty; $('#welcome').hidden = false; $('#hud').hidden = true; mode = 'city'; for (const [key,g] of Object.entries(world.scenes)) g.visible = key === 'city'; cameraSnap = true; resize(); };
+  $('#switch-profile').onclick = () => { activityDrafts.set(selected,{rings:[...ringSet],plants:[...watered]}); closeDialog(); started = false; resetInput(); ride = null; jump = {height:0,velocity:0,grounded:true}; activity = ''; welcomeLevelChanged = false; renderProfiles(); $('#welcome-difficulty').value = profile().difficulty; $('#welcome').hidden = false; $('#hud').hidden = true; mode = 'city'; for (const [key,g] of Object.entries(world.scenes)) g.visible = key === 'city'; cameraSnap = true; resize(); };
 }
+
+addEventListener('storage', event => {
+  if (event.key !== progressKey || !event.newValue || event.newValue.length > 500000) return;
+  try {
+    progress = mergeProgress(progress, JSON.parse(event.newValue), { activeProfile:selected });
+    persist();
+    if (visited.size === world.landmarks.length && !profile().stamps.includes('explorer')) award('explorer');
+    if (started) updateMission(); else renderProfiles();
+    if (!progress.soundEnabled) stopSpeech();
+  } catch { /* Another tab's malformed write cannot interrupt this adventure. */ }
+});
 
 function openMap() {
   openDialog('map', 'Where shall we go?', `<p class="dialog-copy">Choose a place to travel there with Axel. You can also explore every street on foot.</p><div class="map-layout"><canvas id="large-map" class="large-map" width="600" height="600" aria-label="Map of Wonder City with five destinations"></canvas><div class="map-destinations"></div></div><p class="map-footnote">The school has a hallway, a classroom, and an outdoor playground. All places are open from the start.</p>`, 'WONDER CITY MAP');
@@ -233,12 +272,22 @@ function openMap() {
   drawMap($('#large-map'), true);
 }
 $('#map-btn').onclick = openMap;
-$('#mission-btn').onclick = () => mode === 'city' ? openMap() : openExplore();
+$('#mission-btn').onclick = followMission;
+function followMission() {
+  if (mode === 'classroom') return openSubjects();
+  if (mode === 'recess' || mode === 'hallway') return openExplore();
+  if (activity === 'garden') return guidePlant();
+  const next = stamps.find(stamp => !profile().stamps.includes(stamp.id));
+  if (!next || next.id === 'explorer') return openMap();
+  if (next.id === 'recess') return changeMode('recess');
+  travel({academy:'academy',garden:'park',library:'library',riverside:'riverside'}[next.id]);
+}
 function travel(id) {
   const place = world.landmarks.find(l => l.id === id); if (!place) return;
   activity = ''; changeMode('city', { x: place.x, z: place.z + 2 }); markVisited(id);
   const messages = { square:'Town Square is a good place to start. There are streets, shops, and parks in every direction.',academy:'Here’s Wonder Academy! Its big sign is above the doors. Press Enter school to go inside.',park:'These four plants could use a drink. Start the garden activity, then walk close to each plant and press Water.',library:'Welcome to the Story Library. Press Read to start a short reading adventure.',riverside:'We made it to River Walk! Come close to the sign and discover how bridges connect our city.' };
   say(messages[id], true); updateHUD();
+  if (id === 'park' && watered.size < 4) startGarden();
 }
 function markVisited(id) {
   if (!selected || visited.has(id)) return; visited.add(id);
@@ -253,8 +302,9 @@ $('#passport-btn').onclick = openPassport;
 function openExplore() {
   if (mode === 'city') return openMap();
   if (mode === 'recess') {
-    openDialog('recess', 'Choose your playground adventure', `<p class="dialog-copy">Move around freely and collect the eight golden rings. Two rings sit higher—jump to reach them. There is no time limit.</p><div class="button-row"><button class="primary-btn" id="continue-rings">${icon('flag')}Keep collecting · ${ringSet.size}/8</button><button class="secondary-btn" id="restart-rings">Start rings again</button><button class="secondary-btn" id="go-slide">Ride the slide</button><button class="secondary-btn" id="go-swing">Try the swing</button><button class="secondary-btn" id="go-school">Return to school</button></div>`, 'RECESS');
+    openDialog('recess', 'Choose your playground adventure', `<p class="dialog-copy">Tap a golden ring to walk toward it. Jump for the two high rings. There is no time limit.</p><div class="button-row"><button class="primary-btn" id="continue-rings">${icon('flag')}${ringSet.size === 8 ? 'Keep playing' : `Keep collecting · ${ringSet.size}/8`}</button>${ringSet.size < 8 ? '<button class="secondary-btn" id="guide-ring">Help me find a ring</button>' : ''}<button class="secondary-btn" id="restart-rings">Start rings again</button><button class="secondary-btn" id="go-slide">Ride the slide</button><button class="secondary-btn" id="go-swing">Try the swing</button><button class="secondary-btn" id="go-school">Return to school</button></div>`, 'RECESS');
     $('#continue-rings').onclick = closeDialog; $('#restart-rings').onclick = restartRings;
+    if ($('#guide-ring')) $('#guide-ring').onclick = () => { closeDialog(); guideRing(); };
     $('#go-slide').onclick = () => { closeDialog(); startRide('slide'); }; $('#go-swing').onclick = () => { closeDialog(); startRide('swing'); };
     $('#go-school').onclick = () => changeMode('hallway', { x:7,z:-12 }); return;
   }
@@ -264,42 +314,50 @@ function openExplore() {
   $('#go-hall').onclick = () => changeMode('hallway'); $('#go-city').onclick = () => changeMode('city', {x:70,z:-21});
 }
 function openSubjects() {
-  openDialog('subjects', 'What shall we learn?', `<p class="dialog-copy">Hello, ${selected}! Choose a subject. We’ll work through three questions together, one step at a time.</p><div class="subject-grid">${SUBJECTS.map(s => `<button class="subject-btn" data-subject="${s.id}"><span class="subject-symbol">${s.icon}</span><b>${s.label}</b><small>3 questions · ${profile().difficulty === 'starter' ? 'Starter' : 'Explorer'}</small></button>`).join('')}</div><p class="map-footnote">Take your time. A helpful explanation follows each answer. You can change your learning level from Pause.</p>`, 'YOUR TEACHER');
+  const draft = lessonDrafts.get(selected);
+  openDialog('subjects', 'What shall we learn?', `<p class="dialog-copy">Hello, ${selected}! I’m Judah the Lion. Choose a subject. We’ll look, listen, and work through three questions together.</p>${draft ? `<div class="button-row"><button class="primary-btn" id="resume-lesson">${icon('play')}Continue ${SUBJECTS.find(s=>s.id===draft.subject).label.toLowerCase()} · question ${draft.index+1} of 3</button></div>` : ''}<div class="subject-grid">${SUBJECTS.map(s => `<button class="subject-btn" data-subject="${s.id}"><span class="subject-symbol">${s.icon}</span><b>${s.label}</b><small>3 questions · ${profile().difficulty === 'starter' ? 'Starter' : 'Explorer'}</small></button>`).join('')}</div><p class="map-footnote">Look at the picture and listen to every choice. You can change your learning level from Pause.</p>`, 'JUDAH THE LION');
   document.querySelectorAll('[data-subject]').forEach(b => b.onclick = () => beginLesson(b.dataset.subject, 'academy'));
-  speak(`Welcome, ${selected}! I’m your teacher. Choose reading, math, science, or our world, and we’ll learn together.`);
+  if (draft) $('#resume-lesson').onclick = () => { lesson = draft; renderLesson(); };
+  speak(`Welcome, ${selected}! I’m Judah the Lion. Choose reading, math, science, or our world, and we’ll learn together.`);
 }
 function beginLesson(subject, destination) {
-  const bank = LESSONS[subject][profile().difficulty];
-  const unseen = bank.filter(q => !profile().completedQuestions.includes(q.id));
-  const seen = bank.filter(q => profile().completedQuestions.includes(q.id));
-  lesson = { questions: [...unseen, ...seen].slice(0,3), index:0, answered:false, subject, destination, profile:selected, generation:++lessonGeneration };
+  const difficulty = profile().difficulty, bank = LESSONS[subject][difficulty];
+  const historyKey = `${selected}:${subject}:${difficulty}`;
+  const questions = chooseLessonQuestions(bank,profile().completedQuestions,{previousIds:previousLessons.get(historyKey)});
+  previousLessons.set(historyKey,questions.map(q=>q.id)); lessonDrafts.delete(selected);
+  lesson = { questions, difficulty, index:0, answered:false, subject, destination, profile:selected, generation:++lessonGeneration };
   renderLesson();
 }
 function renderLesson() {
   if (!lesson) return;
   const current = lesson, q = current.questions[current.index], subject = SUBJECTS.find(s => s.id === current.subject);
-  openDialog('lesson', subject.label, `<div class="lesson-progress"><span>QUESTION ${current.index + 1} OF 3</span><span>${profile().difficulty === 'starter' ? 'STARTER' : 'EXPLORER'}</span></div><h3 class="question" id="question-text"></h3><div class="answers" role="group" aria-label="Choose an answer"></div><p id="lesson-feedback" class="lesson-feedback" aria-live="polite">Take your time. You can try again.</p><div class="lesson-footer"><button id="read-question" class="lesson-read">${icon('sound')}Hear question</button><button id="next-question" class="primary-btn" hidden>${current.index === 2 ? 'Finish lesson' : 'Next question'} →</button></div>`, current.destination === 'library' ? 'STORY LIBRARY' : 'LEARN WITH YOUR TEACHER');
+  openDialog('lesson', subject.label, `<div class="lesson-progress"><span>QUESTION ${current.index + 1} OF 3</span><span>${current.difficulty === 'starter' ? 'STARTER' : 'EXPLORER'}</span></div><h3 class="question" id="question-text"></h3><div id="lesson-visual">${getLessonVisual(q.id)}</div><div class="answers" role="group" aria-label="Choose an answer"></div><p id="lesson-feedback" class="lesson-feedback" aria-live="polite">Look, listen, and take your time.</p><div class="lesson-footer"><button id="read-question" class="lesson-read">${icon('sound')}Hear question & choices</button><button id="next-question" class="primary-btn" hidden>${current.index === 2 ? 'Finish lesson' : 'Next question'} →</button></div>`, current.destination === 'library' ? 'STORY LIBRARY' : 'LEARN WITH JUDAH');
   $('#question-text').textContent = q.prompt;
   q.choices.forEach((choice, index) => {
     const b = document.createElement('button'); b.className = 'answer'; b.dataset.answer = index;
     const badge = document.createElement('span'); badge.textContent = String.fromCharCode(65 + index); const text = document.createElement('span'); text.textContent = choice; b.append(badge,text);
     b.onclick = () => answerQuestion(current, index, b); $('.answers').append(b);
   });
-  $('#read-question').onclick = () => speak(q.prompt + ' ' + q.choices.map((c,i) => `${String.fromCharCode(65+i)}. ${c}.`).join(' '));
+  $('#read-question').onclick = () => speak(questionReadout(q));
   $('#next-question').onclick = () => {
     if (lesson !== current || !current.answered) return;
     if (current.index < 2) { current.index++; current.answered = false; renderLesson(); }
     else finishLesson(current);
   };
-  speak(q.prompt);
+  if (current.answered) {
+    document.querySelectorAll('[data-answer]').forEach(button => { button.disabled = true; button.classList.toggle('correct',Number(button.dataset.answer)===q.answer); });
+    $('#lesson-feedback').textContent = `Yes! ${q.explanation}`; $('#next-question').hidden = false;
+    speak(q.explanation);
+  } else speak(questionReadout(q));
 }
 function answerQuestion(current, answer, button) {
   if (lesson !== current || current.answered || current.profile !== selected || dialogKind !== 'lesson') return;
   const question = current.questions[current.index];
   if (answer !== question.answer) {
     button.classList.add('try-again'); button.disabled = true;
-    $('#lesson-feedback').textContent = 'Good try. Read the question once more and choose another answer.';
-    speak('Good try. Take another look and choose again.'); return;
+    const hint = getLessonHint(question.id);
+    $('#lesson-feedback').textContent = `Let’s look again. ${hint} Choose another answer.`;
+    speak(`Let’s look again. ${hint} Choose another answer.`); return;
   }
   current.answered = true; button.classList.add('correct');
   document.querySelectorAll('[data-answer]').forEach(b => b.disabled = true);
@@ -308,7 +366,7 @@ function answerQuestion(current, answer, button) {
   speak(`Yes! ${question.explanation}`);
 }
 function finishLesson(current) {
-  const newStamp = award(current.destination, false); lesson = null;
+  const newStamp = award(current.destination, false); lesson = null; lessonDrafts.delete(selected);
   openDialog('success', 'A little more learned', `<div class="success-body"><span class="success-emblem">${icon('book')}</span><h3>Three thoughtful answers!</h3><p>You completed your ${SUBJECTS.find(s => s.id === current.subject).label.toLowerCase()} lesson.${newStamp ? ' There’s a new stamp in your adventure passport.' : ' Practicing helps your understanding grow.'}</p><div class="button-row"><button id="lesson-recess" class="primary-btn">Go to recess</button><button id="another-lesson" class="secondary-btn">Choose another lesson</button><button id="lesson-done" class="secondary-btn">Keep exploring</button></div></div>`, 'LESSON COMPLETE');
   $('#lesson-recess').onclick = () => changeMode('recess');
   $('#another-lesson').onclick = () => { if (mode !== 'classroom') changeMode('classroom',{x:0,z:-7}); openSubjects(); };
@@ -318,16 +376,21 @@ function finishLesson(current) {
 }
 
 function startGarden() {
-  activity = 'garden'; say('Walk close to each of the four plants, then press Water. A little care helps the garden grow!', true); updateMission();
+  activity = 'garden'; say('Tap a flower to walk beside it, then press Water. The garden has four plants to care for.', true); updateMission(); updateHUD();
+}
+function restartGarden() {
+  watered.clear(); world.plants.forEach(plant => plant.bloom.scale.setScalar(1));
+  travel('park');
 }
 function waterPlant(id) {
   if (watered.has(id)) return; const plant = world.plants.find(p => p.id === id); if (!plant) return;
-  watered.add(id); plant.mesh.scale.setScalar(1.3); if (plant.mesh.userData.bloom) plant.mesh.userData.bloom.scale.copy(plant.mesh.userData.initialBloomScale).multiplyScalar(1.6);
-  say(`That plant has a drink! ${watered.size} of 4 plants watered.`, true); updateMission();
+  watered.add(id); plant.bloom.scale.setScalar(1.35);
+  autoPath = []; autoPlant = null; walkMarker.visible = false;
+  say(`That plant has a drink! ${watered.size} of 4 plants watered.`, true); updateMission(); updateHUD();
   if (watered.size === 4) {
-    award('garden'); activity = '';
-    openDialog('success','The garden is growing',`<div class="success-body"><span class="success-emblem">${icon('leaf')}</span><h3>Four plants cared for.</h3><p>Plants use water, light, and air to grow. You helped every plant in our garden.</p><div class="button-row"><button id="garden-done" class="primary-btn">Keep exploring</button><button id="garden-map" class="secondary-btn">Choose another place</button></div></div>`,'GARDEN HELPER');
-    $('#garden-done').onclick = closeDialog; $('#garden-map').onclick = openMap;
+    award('garden'); activity = ''; updateMission();
+    openDialog('success','The garden is growing',`<div class="success-body"><span class="success-emblem">${icon('leaf')}</span><h3>Four plants cared for.</h3><p>Plants use water, light, and air to grow. You helped every plant in our garden.</p><div class="button-row"><button id="garden-done" class="primary-btn">Keep exploring</button><button id="garden-map" class="secondary-btn">Choose another place</button><button id="garden-again" class="secondary-btn">Grow the garden again</button></div></div>`,'GARDEN HELPER');
+    $('#garden-done').onclick = closeDialog; $('#garden-map').onclick = openMap; $('#garden-again').onclick = restartGarden;
   }
 }
 function restartRings() { ringSet.clear(); world.rings.forEach(r => r.mesh.visible = true); closeDialog(); changeMode('recess'); say('The ring trail is ready again! Collect eight rings at your own pace. Remember to jump for the high ones.',true); }
@@ -338,6 +401,7 @@ function collectRings() {
     // Pickups follow the child's reachable hand height; raised rings require a jump.
     if (Math.hypot(position.x-ring.x,position.z-ring.z) < 1.85 && Math.abs(jump.height + .95 - ring.y) < .82) {
       ringSet.add(ring.id); ring.mesh.visible = false; tone(600 + ringSet.size * 50); updateMission();
+      if (ringSet.size < 8) say(`${ringSet.size} of 8 rings found. ${8-ringSet.size} more to discover!`);
       if (ringSet.size === 8) {
         award('recess');
         openDialog('success','You found every ring!',`<div class="success-body"><span class="success-emblem">${icon('flag')}</span><h3>8 rings. A whole adventure.</h3><p>You explored the playground and jumped for the high rings. Your Playground Explorer stamp is in your passport.</p><div class="button-row"><button id="play-again" class="primary-btn">Play again</button><button id="free-play" class="secondary-btn">Stay for free play</button><button id="rings-school" class="secondary-btn">Return to school</button></div></div>`,'RECESS COMPLETE');
@@ -390,8 +454,12 @@ function act(action) {
     case 'exitClassroom': changeMode('hallway',{x:0,z:-12}); break;
     case 'exitRecess': changeMode('hallway',{x:7,z:-12}); break;
     case 'teacher': openSubjects(); break;
-    case 'garden': markVisited('park'); if(watered.size===4){say('All four plants have been watered. You helped the garden grow!',true);}else startGarden();break;
-    case 'library': markVisited('library'); beginLesson('reading','library'); break;
+    case 'garden': markVisited('park'); if(watered.size===4){openDialog('garden','Your garden is growing',`<p class="dialog-copy">You have cared for all four plants. You can enjoy the flowers or grow the garden again.</p><div class="button-row"><button id="garden-again" class="primary-btn">Grow the garden again</button><button id="garden-leave" class="secondary-btn">Keep exploring</button></div>`,'DISCOVERY PARK');$('#garden-again').onclick=restartGarden;$('#garden-leave').onclick=closeDialog;}else startGarden();break;
+    case 'library': {
+      markVisited('library'); const draft=lessonDrafts.get(selected);
+      if(draft?.destination==='library'){lesson=draft;renderLesson();}else beginLesson('reading','library');
+      break;
+    }
     case 'riverside':
       markVisited('riverside'); award('riverside');
       openDialog('river','A river connects the city',`<p class="dialog-copy">A river is flowing water in a natural channel. Wonder City has three bridges so people can cross from one neighborhood to the next.</p><div class="help-grid"><p><b>Look for the bridges</b>Follow the riverside path. The wide gold paths cross the blue water.</p><p><b>Notice the river banks</b>The land beside a river is called its bank. Plants often grow there.</p></div><div class="button-row"><button id="river-walk" class="primary-btn">Explore the river path</button><button id="river-learn" class="secondary-btn">Try an Our World lesson</button></div>`,'RIVER WALK');
@@ -403,31 +471,57 @@ function act(action) {
 $('#action-btn').onclick = () => act(nearest?.action);
 $('#jump-btn').onclick = () => { if(started&&!dialog.open&&!ride)input.jump=true; };
 document.querySelectorAll('[data-move]').forEach(button => {
-  button.addEventListener('pointerdown',event=>{if(!started||dialog.open||ride)return;event.preventDefault();autoPath=[];autoRing=null;walkMarker.visible=false;input[button.dataset.move]=true;button.classList.add('held');try{button.setPointerCapture(event.pointerId);}catch{}});
+  button.addEventListener('pointerdown',event=>{if(!started||dialog.open||ride)return;event.preventDefault();autoPath=[];autoRing=null;autoPlant=null;walkMarker.visible=false;input[button.dataset.move]=true;button.classList.add('held');try{button.setPointerCapture(event.pointerId);}catch{}});
   const release=()=>{input[button.dataset.move]=false;button.classList.remove('held');};
   for(const type of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(type,release);
+  button.addEventListener('click',event=>{if(event.detail===0&&started&&!dialog.open&&!ride){const key=button.dataset.move;input[key]=true;autoPath=[];autoRing=null;autoPlant=null;walkMarker.visible=false;setTimeout(()=>input[key]=false,180);}});
   button.addEventListener('contextmenu',event=>event.preventDefault());
 });
 const keyMap={arrowup:'up',w:'up',arrowdown:'down',s:'down',arrowleft:'left',a:'left',arrowright:'right',d:'right'};
 addEventListener('keydown',event=>{
-  if(!started||document.activeElement?.tagName==='SELECT')return;
+  if(!started||['SELECT','INPUT','TEXTAREA'].includes(document.activeElement?.tagName))return;
   const key=event.key.toLowerCase();
   if(dialog.open)return;
-  if(keyMap[key]){event.preventDefault();autoPath=[];autoRing=null;walkMarker.visible=false;input[keyMap[key]]=true;}
+  // Space/Enter must still activate a keyboard-focused interface button.
+  if ((key===' '||key==='enter') && ['BUTTON','A'].includes(document.activeElement?.tagName)) return;
+  if(keyMap[key]){event.preventDefault();autoPath=[];autoRing=null;autoPlant=null;walkMarker.visible=false;input[keyMap[key]]=true;}
   else if(key===' '){event.preventDefault();if(!event.repeat&&!ride)input.jump=true;}
   else if(!event.repeat&&key==='e'){event.preventDefault();act(nearest?.action);}
   else if(!event.repeat&&key==='m'){event.preventDefault();openMap();}
+  else if(!event.repeat&&(key==='h'||key==='?')){event.preventDefault();openHelp();}
   else if(!event.repeat&&key==='escape'){event.preventDefault();openPause();}
 });
 addEventListener('keyup',event=>{const key=event.key.toLowerCase();if(keyMap[key])input[keyMap[key]]=false;});
 addEventListener('blur',()=>{resetInput();stopSpeech();});
-document.addEventListener('visibilitychange',()=>{resetInput();stopSpeech();lastTime=performance.now();});
+document.addEventListener('visibilitychange',()=>{resetInput();stopSpeech();lastTime=performance.now();if(document.hidden&&started&&!dialog.open)openPause();});
 
 // Tap a visible patch of ground and find a safe walking route around buildings.
 // Direction buttons always take over immediately; opening a panel cancels walking.
 const groundPlane = new THREE.Plane(new THREE.Vector3(0,1,0),-.3);
 const walkRay = new THREE.Raycaster(); let pointerStart = null;
+function walkTo(destination, { ring = null, plant = null } = {}) {
+  resetInput();
+  if(Math.hypot(destination.x-position.x,destination.z-position.z)<.6){
+    if(ring&&ring.y>2&&!ringSet.has(ring.id))say('You’re under a high ring. Press Jump to reach it!',true);
+    else if(plant&&!watered.has(plant.id))say('You are beside the flower. Press Water to help it grow.',true);
+    return 'arrived';
+  }
+  const route = findPath(position,destination,world.colliders[mode],world.bounds[mode],.8);
+  if (!route.length) { toast('Choose an open path, or use the map to travel.'); return false; }
+  autoPath=route; autoRing=ring; autoPlant=plant;
+  const last=route[route.length-1]; walkMarker.position.set(last.x,.36,last.z);walkMarker.visible=true;
+  return true;
+}
+function guideRing() {
+  const ring = world.rings.filter(r=>!ringSet.has(r.id)).sort((a,b)=>Math.hypot(position.x-a.x,position.z-a.z)-Math.hypot(position.x-b.x,position.z-b.z))[0];
+  if (ring && walkTo(ring,{ring}) === true) say(ring.y>2?'Let’s walk under this ring. Then press Jump to reach it.':'Let’s walk to the next golden ring.',true);
+}
+function guidePlant() {
+  const plant = world.plants.filter(p=>!watered.has(p.id)).sort((a,b)=>Math.hypot(position.x-a.x,position.z-a.z)-Math.hypot(position.x-b.x,position.z-b.z))[0];
+  if (plant && walkTo(plant.approach,{plant}) === true) say('Let’s walk beside the next flower. Press Water when we arrive.',true);
+}
 engine.canvas.addEventListener('pointerdown',event=>{pointerStart={x:event.clientX,y:event.clientY};});
+engine.canvas.addEventListener('pointercancel',()=>pointerStart=null);
 engine.canvas.addEventListener('pointerup',event=>{
   if(!started||dialog.open||ride||!pointerStart)return;
   if(Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>12){pointerStart=null;return;}
@@ -435,14 +529,17 @@ engine.canvas.addEventListener('pointerup',event=>{
   const rect=engine.canvas.getBoundingClientRect();const x=event.clientX-rect.left,y=event.clientY-rect.top;
   walkRay.setFromCamera(new THREE.Vector2(x/rect.width*2-1,1-y/rect.height*2),camera);
   const point=walkRay.ray.intersectPlane(groundPlane,new THREE.Vector3());if(!point)return;
-  let destination={x:point.x,z:point.z};autoRing=null;
+  let destination={x:point.x,z:point.z}, ringTarget=null, plantTarget=null;
   if(mode==='recess'){
     let closest=34;
-    for(const ring of world.rings){if(ringSet.has(ring.id))continue;const p=ring.mesh.getWorldPosition(new THREE.Vector3()).project(camera);const d=Math.hypot((p.x*.5+.5)*rect.width-x,(.5-p.y*.5)*rect.height-y);if(d<closest){closest=d;destination={x:ring.x,z:ring.z};autoRing=ring;}}
+    for(const ring of world.rings){if(ringSet.has(ring.id))continue;const p=ring.mesh.getWorldPosition(new THREE.Vector3()).project(camera);const d=Math.hypot((p.x*.5+.5)*rect.width-x,(.5-p.y*.5)*rect.height-y);if(d<closest){closest=d;destination={x:ring.x,z:ring.z};ringTarget=ring;}}
   }
-  const route=findPath(position,destination,world.colliders[mode],world.bounds[mode],.8);
-  if(!route.length){toast('Choose an open path or use the map to travel.');return;}
-  autoPath=route;const last=route[route.length-1];walkMarker.position.set(last.x,.36,last.z);walkMarker.visible=true;
+  if(mode==='city'){
+    let closest=42;
+    for(const plant of world.plants){if(watered.has(plant.id))continue;const p=plant.bloom.getWorldPosition(new THREE.Vector3()).project(camera);const d=Math.hypot((p.x*.5+.5)*rect.width-x,(.5-p.y*.5)*rect.height-y);if(d<closest){closest=d;destination=plant.approach;plantTarget=plant;}}
+    if(plantTarget){activity='garden';updateMission();}
+  }
+  walkTo(destination,{ring:ringTarget,plant:plantTarget});
 });
 
 function updateMission() {
@@ -450,7 +547,7 @@ function updateMission() {
   if(mode==='recess'){title=ringSet.size===8?'Play your own way':'Follow the golden rings';description=ringSet.size===8?'Try the slide, ride the swing, or play the ring trail again.':'Find eight rings around the playground. Jump for the two high ones.';count=ringSet.size;total=8;}
   else if(activity==='garden'){title='Help the garden grow';description='Walk up to each plant and press Water.';count=watered.size;total=4;}
   else if(mode==='hallway'){title='Your school adventure';description='The classroom is ahead. Recess is through the door on the right.';count=profile().stamps.includes('academy')?1:0;total=2;}
-  else if(mode==='classroom'){title='Meet your teacher';description='Walk up the middle aisle and talk to the teacher. Choose a short lesson.';count=profile().stamps.includes('academy')?1:0;}
+  else if(mode==='classroom'){title='Learn with Judah';description='Look at a picture, listen to the choices, and try a short lesson.';count=profile().stamps.includes('academy')?1:0;}
   else {
     const next=stamps.find(s=>!profile().stamps.includes(s.id));
     const tasks={academy:['Meet your teacher','Find Wonder Academy and complete your first lesson.'],recess:['Time for recess','Visit the school playground and find eight golden rings.'],garden:['A little garden care','Discovery Park has four growing plants that need a drink.'],library:['A story awaits','Visit the Story Library for a short reading adventure.'],riverside:['Discover the river','Find River Walk and explore the bridges.'],explorer:['See the whole city','Visit all five places on the map to earn your city stamp.']};
@@ -459,7 +556,13 @@ function updateMission() {
   $('#mission-title').textContent=title;$('#mission-description').textContent=description;
   $('#mission-progress').innerHTML=Array.from({length:total},(_,i)=>`<i class="${i<count?'done':''}"></i>`).join('');
   $('#mission-progress').setAttribute('aria-label',`${count} of ${total} complete`);
-  $('#mission-btn').innerHTML=mode==='city'?'Find it on the map ↗':'Choose an activity ↗';
+  let buttonLabel='Choose an activity ↗';
+  if(mode==='classroom')buttonLabel=lessonDrafts.has(selected)?'Continue learning ↗':'Choose a lesson ↗';
+  if(mode==='city'){
+    const next=stamps.find(s=>!profile().stamps.includes(s.id));
+    buttonLabel=activity==='garden'?'Find the next plant ↗':({academy:'Go to Wonder Academy ↗',recess:'Go to the playground ↗',garden:'Visit the garden ↗',library:'Visit the library ↗',riverside:'Visit the river ↗'}[next?.id]||'Choose a place ↗');
+  }
+  $('#mission-btn').textContent=buttonLabel;
 }
 function updateHUD() {
   if(!started)return;
@@ -524,7 +627,19 @@ function animateFrame(now) {
       let dx=indoor?axis.x:axis.x*.899+axis.z*.438,dz=indoor?axis.z:axis.z*.899-axis.x*.438;
       const speed=mode==='city'?13:mode==='recess'?10:8;
       let distance=speed*dt;
-      if(autoPath.length){const nextPoint=autoPath[0];const gap=Math.hypot(nextPoint.x-position.x,nextPoint.z-position.z);if(gap<.15){autoPath.shift();if(!autoPath.length){walkMarker.visible=false;if(autoRing&&autoRing.y>2&&!ringSet.has(autoRing.id))say('You’re under a high ring. Press Jump to reach it!',true);autoRing=null;}}if(autoPath.length){const p=autoPath[0],length=Math.hypot(p.x-position.x,p.z-position.z);dx=(p.x-position.x)/length;dz=(p.z-position.z)/length;distance=Math.min(distance,length);}}
+      if(autoPath.length){
+        const nextPoint=autoPath[0];const gap=Math.hypot(nextPoint.x-position.x,nextPoint.z-position.z);
+        if(gap<.15){
+          autoPath.shift();
+          if(!autoPath.length){
+            walkMarker.visible=false;
+            if(autoRing&&autoRing.y>2&&!ringSet.has(autoRing.id))say('You’re under a high ring. Press Jump to reach it!',true);
+            if(autoPlant&&!watered.has(autoPlant.id))say('Here is a thirsty flower. Press Water to help it grow.',true);
+            autoRing=null;autoPlant=null;
+          }
+        }
+        if(autoPath.length){const p=autoPath[0],length=Math.hypot(p.x-position.x,p.z-position.z);dx=(p.x-position.x)/length;dz=(p.z-position.z)/length;distance=Math.min(distance,length);}
+      }
       const next=moveWithCollisions(position,dx*distance,dz*distance,world.colliders[mode],world.bounds[mode],.8);
       moving=Math.hypot(next.x-position.x,next.z-position.z)>.001;position=next;
       if(moving){const desired=Math.atan2(dx,dz);heading+=Math.atan2(Math.sin(desired-heading),Math.cos(desired-heading))*Math.min(1,dt*12);}

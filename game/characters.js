@@ -62,9 +62,10 @@ function ease(current, desired, dt, speed = 12) {
   return current + (desired - current) * (1 - Math.exp(-speed * dt));
 }
 
-function makePerson({ shirt = '#efad55', skin = '#b87a50', hair = '#302d34', scale = 1, adult = false } = {}) {
+function makePerson({ shirt = '#efad55', skin = '#b87a50', hair = '#302d34', scale = 1, adult = false, lion = false } = {}) {
   const root = new THREE.Group();
-  root.name = adult ? 'Wonder Academy teacher' : 'Wonder City explorer';
+  root.name = lion ? 'Judah the Lion teacher' : adult ? 'Wonder Academy teacher' : 'Wonder City explorer';
+  if (lion) { root.userData.characterId = 'judah'; root.userData.species = 'lion'; }
   root.scale.setScalar(scale);
   const pose = group(root);
   const skinMat = material(skin);
@@ -88,34 +89,67 @@ function makePerson({ shirt = '#efad55', skin = '#b87a50', hair = '#302d34', sca
   ellipsoid(pose, material('#fff2c3'), 0.25, 2.51, 0.37, 0.105, 0.105, 0.035);
 
   const head = group(pose, 0, 3.67, 0.01);
+  head.name = lion ? 'Judah expressive face' : 'Explorer expressive face';
   ellipsoid(head, skinMat, 0, 0, 0.035, 0.71, 0.75, 0.63, true);
-  const hairCap = geometry('hair-cap', () => new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.49));
-  mesh(head, hairCap, hairMat, [0, 0.07, -0.025], [0.735, 0.76, 0.665]);
-  // Rounded locks make the silhouette readable even at a wide camera distance.
-  for (let i = 0; i < 4; i++) {
-    const lock = ellipsoid(head, hairMat, -0.43 + i * 0.26, 0.45 + (i === 1 ? 0.05 : 0), 0.43, 0.21, 0.19, 0.2);
-    lock.rotation.z = -0.22 + i * 0.08;
+  if (lion) {
+    const maneColors = [material('#966137'), material('#ab7040')];
+    for (let i = 0; i < 8; i++) {
+      const angle = i / 8 * Math.PI * 2;
+      const lock = ellipsoid(head, maneColors[i % 2], Math.cos(angle) * 0.66, Math.sin(angle) * 0.78 - 0.02, -0.1,
+        0.37, 0.4, 0.34);
+      lock.rotation.z = angle - Math.PI / 2;
+    }
+  } else {
+    const hairCap = geometry('hair-cap', () => new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.49));
+    mesh(head, hairCap, hairMat, [0, 0.07, -0.025], [0.735, 0.76, 0.665]);
+    // Rounded locks make the silhouette readable even at a wide camera distance.
+    for (let i = 0; i < 4; i++) {
+      const lock = ellipsoid(head, hairMat, -0.43 + i * 0.26, 0.45 + (i === 1 ? 0.05 : 0), 0.43, 0.21, 0.19, 0.2);
+      lock.rotation.z = -0.22 + i * 0.08;
+    }
   }
 
   const eyes = [];
   const brows = [];
   for (const side of [-1, 1]) {
-    ellipsoid(head, skinMat, side * 0.69, -0.015, 0, 0.17, 0.23, 0.14);
-    ellipsoid(head, rosy, side * 0.755, -0.025, 0.075, 0.07, 0.11, 0.05);
-    const eye = group(head, side * 0.255, 0.075, 0.58);
+    ellipsoid(head, skinMat, side * (lion ? 0.65 : 0.69), lion ? 0.51 : -0.015, lion ? 0.07 : 0, lion ? 0.21 : 0.17, 0.23, 0.14);
+    ellipsoid(head, lion ? material('#eec78c') : rosy, side * (lion ? 0.65 : 0.755), lion ? 0.52 : -0.025, lion ? 0.19 : 0.075, lion ? 0.12 : 0.07, lion ? 0.14 : 0.11, 0.05);
+    const eye = group(head, side * (lion ? 0.28 : 0.255), 0.075, lion ? 0.66 : 0.58);
     ellipsoid(eye, eyeWhite, 0, 0, 0, 0.2, 0.235, 0.115);
     ellipsoid(eye, eyeDark, -side * 0.012, -0.015, 0.099, 0.092, 0.119, 0.045);
     ellipsoid(eye, eyeWhite, -0.023, 0.035, 0.138, 0.026, 0.032, 0.016);
     eyes.push(eye);
-    const brow = capsule(head, hairMat, 0.045, 0.21, side * 0.26, 0.37, 0.595);
+    const brow = capsule(head, hairMat, 0.045, 0.21, side * (lion ? 0.285 : 0.26), 0.37, lion ? 0.67 : 0.595);
     brow.rotation.z = side * 1.44;
     brows.push(brow);
-    ellipsoid(head, rosy, side * 0.41, -0.22, 0.53, 0.12, 0.06, 0.025);
+    if (!lion) ellipsoid(head, rosy, side * 0.41, -0.22, 0.53, 0.12, 0.06, 0.025);
   }
-  ellipsoid(head, skinMat, 0, -0.115, 0.66, 0.13, 0.155, 0.16);
-  const smile = mesh(head, smileGeometry, mouthMat, [0, -0.265, 0.59], [0.17, 0.17, 0.14]);
+  if (lion) {
+    const muzzle = material('#f6dca4'), nose = material('#493a37');
+    ellipsoid(head, muzzle, 0, -0.38, 0.55, 0.29, 0.2, 0.21);
+    for (const side of [-1, 1]) {
+      ellipsoid(head, muzzle, side * 0.19, -0.2, 0.66, 0.25, 0.19, 0.23);
+      for (let i = 0; i < 3; i++) {
+        mesh(head, box, material('#9d794e'), [side * (0.24 + i * 0.055), -0.16 - (i % 2) * 0.075, 0.865], [0.027, 0.027, 0.015]);
+      }
+    }
+    ellipsoid(head, nose, 0, -0.07, 0.884, 0.135, 0.095, 0.075);
+    segment(head, nose, [0, -0.12, 0.89], [0, -0.265, 0.87], 0.02);
+    // A plain cloth wrap rests across Judah's forehead, with a small side knot.
+    const wrap = group(head); wrap.name = 'Judah forehead wrap';
+    const cloth = material('#f7e8c7'), fold = material('#decba4');
+    const wrapBand = geometry('judah-wrap', () => new THREE.CylinderGeometry(0.7, 0.75, 0.25, 16, 1, true));
+    mesh(wrap, wrapBand, cloth, [0, 0.55, 0.025], [1, 1, 0.94]);
+    const wrapFold = geometry('judah-wrap-fold', () => new THREE.CylinderGeometry(0.738, 0.741, 0.024, 16, 1, true));
+    mesh(wrap, wrapFold, fold, [0, 0.49, 0.026], [1, 1, 0.94]);
+    mesh(wrap, wrapFold, fold, [0, 0.59, 0.026], [0.98, 1, 0.94]);
+    ellipsoid(wrap, cloth, 0.75, 0.48, -0.04, 0.145, 0.14, 0.12);
+    const tie = capsule(wrap, cloth, 0.09, 0.35, 0.82, 0.2, -0.07, 1.3, 0.55);
+    tie.rotation.z = 0.17;
+  } else ellipsoid(head, skinMat, 0, -0.115, 0.66, 0.13, 0.155, 0.16);
+  const smile = mesh(head, smileGeometry, mouthMat, [0, lion ? -0.28 : -0.265, lion ? 0.865 : 0.59], [0.17, 0.17, 0.14]);
   smile.rotation.z = Math.PI;
-  const speakingMouth = ellipsoid(head, mouthMat, 0, -0.35, 0.59, 0.145, 0.1, 0.025);
+  const speakingMouth = ellipsoid(head, mouthMat, 0, -0.35, lion ? 0.875 : 0.59, 0.145, 0.1, 0.025);
   speakingMouth.visible = false;
 
   const arms = [];
@@ -145,14 +179,23 @@ function makePerson({ shirt = '#efad55', skin = '#b87a50', hair = '#302d34', sca
     legs.push({ hip, knee, shoe, side });
   }
 
+  let tail = null;
+  if (lion) {
+    tail = group(pose, 0, 1.5, -0.4);
+    segment(tail, skinMat, [0, 0, 0], [0.5, -0.28, -0.55], 0.085);
+    segment(tail, skinMat, [0.5, -0.28, -0.55], [0.73, 0.02, -0.75], 0.075);
+    ellipsoid(tail, hairMat, 0.73, 0.06, -0.75, 0.15, 0.21, 0.14);
+  }
   if (adult) {
-    const glassesMat = material('#495463');
-    const glassRing = geometry('glasses', () => new THREE.TorusGeometry(1, 0.095, 4, 12));
-    for (const side of [-1, 1]) {
-      mesh(head, glassRing, glassesMat, [side * 0.255, 0.075, 0.725], [0.218, 0.25, 0.18]);
-      segment(head, glassesMat, [side * 0.46, 0.11, 0.69], [side * 0.69, 0.1, 0.01], 0.024);
+    if (!lion) {
+      const glassesMat = material('#495463');
+      const glassRing = geometry('glasses', () => new THREE.TorusGeometry(1, 0.095, 4, 12));
+      for (const side of [-1, 1]) {
+        mesh(head, glassRing, glassesMat, [side * 0.255, 0.075, 0.725], [0.218, 0.25, 0.18]);
+        segment(head, glassesMat, [side * 0.46, 0.11, 0.69], [side * 0.69, 0.1, 0.01], 0.024);
+      }
+      segment(head, glassesMat, [-0.04, 0.11, 0.72], [0.04, 0.11, 0.72], 0.026);
     }
-    segment(head, glassesMat, [-0.04, 0.11, 0.72], [0.04, 0.11, 0.72], 0.026);
     const vest = material('#e7c38a');
     for (const side of [-1, 1]) {
       const panel = ellipsoid(pose, vest, side * 0.29, 2.32, 0.305, 0.24, 0.48, 0.12);
@@ -189,6 +232,7 @@ function makePerson({ shirt = '#efad55', skin = '#b87a50', hair = '#302d34', sca
     torso.rotation.z = Math.sin(gait) * 0.025 * energy;
     head.rotation.y = Math.sin(t * 0.6 + blinkOffset) * (energy > 0.2 ? 0.025 : 0.055);
     head.rotation.z = talk ? Math.sin(t * 2.6) * 0.025 : Math.sin(t * 0.8) * 0.012;
+    if (tail) tail.rotation.y = Math.sin(t * 1.4) * 0.13;
 
     for (let i = 0; i < 2; i++) {
       const side = legs[i].side;
@@ -242,7 +286,7 @@ export function createChild(options = {}) {
 }
 
 export function createTeacher() {
-  return makePerson({ shirt: '#527e91', skin: '#ae7654', hair: '#43353c', scale: 1.16, adult: true });
+  return makePerson({ shirt: '#4d8587', skin: '#daa657', hair: '#8d5d34', scale: 1.08, adult: true, lion: true });
 }
 
 export function createAxel() {

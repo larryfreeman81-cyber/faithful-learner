@@ -10,8 +10,15 @@
  * Awards return a new, validated progress object. Each unique question or stamp
  * is worth one star. Stars are derived from the unique IDs, never trusted from
  * stored data. Caller must assign the returned object and then save it.
+ *
+ * persistProgress merges earned progress with the latest stored copy before
+ * writing. Assign its returned progress to refresh the tab's snapshot. A reward
+ * save never changes preferences; explicitly flag a preference when the user
+ * changes it. This prevents an older tab from undoing another child's work or
+ * a newer sound/learning-level selection.
  */
 export const STORAGE_KEY = 'wonder-city.progress.v1';
+export const BACKUP_STORAGE_KEY = 'wonder-city.progress.v1.backup';
 const PROFILE_IDS = ['Asher', 'Joseph', 'Caleb'];
 const DESTINATION_IDS = ['square', 'academy', 'park', 'library', 'riverside'];
 const MAX_AWARDS = 512;
@@ -62,27 +69,110 @@ function browserStorage() {
   try { return globalThis.localStorage; } catch { return null; }
 }
 
+function readSnapshot(storage, key) {
+  try {
+    const raw = storage.getItem(key);
+    if (raw === null || raw === undefined) return { readable: true, raw: null, data: null, future: false };
+    if (typeof raw !== 'string' || raw.length > 500000) return { readable: false, raw: null, data: null, future: false };
+    let data = null;
+    try { data = JSON.parse(raw); } catch { /* A usable session or backup can replace malformed JSON. */ }
+    const future = record(data) && Number.isInteger(data.version) && data.version > 1;
+    return { readable: true, raw, data: record(data) && data.version === 1 ? data : null, future };
+  } catch {
+    return { readable: false, raw: null, data: null, future: false };
+  }
+}
+
 export function loadProgress(storage = undefined) {
   try {
     const target = storage === undefined ? browserStorage() : storage;
     if (!target || typeof target.getItem !== 'function') return freshProgress();
-    const raw = target.getItem(STORAGE_KEY);
-    if (typeof raw !== 'string' || raw.length > 500000) return freshProgress();
-    return cleanProgress(JSON.parse(raw));
+    const primary = readSnapshot(target, STORAGE_KEY), backup = readSnapshot(target, BACKUP_STORAGE_KEY);
+    // An open pre-2.1 tab only knows the primary key and may overwrite it with
+    // an old snapshot. The untouched backup restores earned progress on load.
+    // Primary preferences remain authoritative, including a deliberate change
+    // made in the older game. Only earned progress is combined monotonically.
+    return mergeProgress(mergeProgress(freshProgress(), backup.data), primary.data);
   } catch {
     return freshProgress();
   }
 }
 
-export function saveProgress(storage, data) {
+/**
+ * Immutable union of earned progress, with explicit preference-change intent.
+ *
+ * options: { activeProfile?: 'Asher'|'Joseph'|'Caleb', preferenceChanges?: {
+ *   selectedProfile?: boolean, soundEnabled?: boolean, difficulty?: boolean
+ * } }
+ *
+ * Stored preferences win unless flagged here. Difficulty changes apply only to
+ * activeProfile; stale copies of the other profiles cannot change their levels.
+ * Missing/corrupt stored preferences leave the valid local setting intact.
+ */
+export function mergeProgress(local, stored, options = {}) {
+  const result = cleanProgress(local), remote = cleanProgress(stored);
+  const hasRemote = record(stored) && stored.version === 1;
+  const changes = record(options?.preferenceChanges) ? options.preferenceChanges : {};
+  const activeProfile = PROFILE_IDS.includes(options?.activeProfile) ? options.activeProfile : result.selectedProfile;
+  if (hasRemote) {
+    if (changes.selectedProfile !== true && PROFILE_IDS.includes(stored.selectedProfile)) result.selectedProfile = stored.selectedProfile;
+    if (changes.soundEnabled !== true && typeof stored.soundEnabled === 'boolean') result.soundEnabled = stored.soundEnabled;
+  }
+  for (const id of PROFILE_IDS) {
+    const profile = result.profiles[id], previous = remote.profiles[id];
+    const storedProfile = hasRemote && record(stored.profiles) ? stored.profiles[id] : null;
+    if (record(storedProfile) && ['starter', 'explorer'].includes(storedProfile.difficulty) && !(changes.difficulty === true && id === activeProfile)) {
+      profile.difficulty = storedProfile.difficulty;
+    }
+    // Keep already stored IDs first if corrupt data has filled the safety cap.
+    // Real game content is well below this cap (48 questions and six stamps).
+    profile.completedQuestions = cleanIds([...previous.completedQuestions, ...profile.completedQuestions]);
+    profile.stamps = cleanIds([...previous.stamps, ...profile.stamps]);
+    profile.visitedDestinations = [...new Set([...previous.visitedDestinations, ...profile.visitedDestinations])];
+    profile.stars = profile.completedQuestions.length + profile.stamps.length;
+  }
+  return result;
+}
+
+/**
+ * Save while preserving work earned by other tabs, including older releases.
+ * Returns {saved, backupSaved, progress}. saved means the primary save succeeded.
+ * The extra backup is best-effort: its failure does not invalidate a successful
+ * primary write. Even if writes fail, progress retains the session's work.
+ * A failed primary read prevents all writes; an unreadable backup is never
+ * overwritten. Unsupported future formats in either key prevent all writes.
+ *
+ * A storage event can supply another tab's snapshot to mergeProgress. Merge
+ * that event snapshot into memory before persisting again, so two tabs that
+ * wrote in the same instant also converge without discarding either award.
+ */
+export function persistProgress(storage, data, options = {}) {
+  let merged = cleanProgress(data);
+  let backupSaved = false;
   try {
     const target = storage === undefined ? browserStorage() : storage;
-    if (!target || typeof target.setItem !== 'function') return false;
-    target.setItem(STORAGE_KEY, JSON.stringify(cleanProgress(data)));
-    return true;
+    if (!target || typeof target.getItem !== 'function' || typeof target.setItem !== 'function') return { saved: false, backupSaved, progress: merged };
+    const primary = readSnapshot(target, STORAGE_KEY), backup = readSnapshot(target, BACKUP_STORAGE_KEY);
+    merged = mergeProgress(mergeProgress(merged, backup.data, options), primary.data, options);
+    if (!primary.readable || primary.future || backup.future) return { saved: false, backupSaved, progress: merged };
+    const serialized = JSON.stringify(merged);
+    if (backup.readable) {
+      try {
+        if (serialized !== backup.raw) target.setItem(BACKUP_STORAGE_KEY, serialized);
+        backupSaved = true;
+      } catch { /* A full/blocked backup must not prevent a primary save. */ }
+    }
+    // Unchanged snapshots do not generate repeating storage events.
+    if (serialized !== primary.raw) target.setItem(STORAGE_KEY, serialized);
+    return { saved: true, backupSaved, progress: merged };
   } catch {
-    return false;
+    return { saved: false, backupSaved, progress: merged };
   }
+}
+
+/** Boolean compatibility wrapper; new callers should use persistProgress. */
+export function saveProgress(storage, data, options = {}) {
+  return persistProgress(storage, data, options).saved;
 }
 
 function award(data, profileId, id, listName) {
