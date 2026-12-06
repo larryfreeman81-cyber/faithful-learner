@@ -8,7 +8,7 @@ import { moveWithCollisions, stepJump } from '../game/core.js';
 import { findPath } from '../game/navigation.js';
 
 const world = createWorld();
-const modes = ['city', 'hallway', 'classroom', 'recess'];
+const modes = ['city', 'hallway', 'classroom', 'recess', 'museum', 'cityhall', 'cafe', 'clinic', 'police', 'fire', 'zoo', 'home'];
 const PLAYER_RADIUS = 0.75;
 const PICKUP_CENTER = 0.9;
 const PICKUP_VERTICAL_TOLERANCE = 0.65;
@@ -84,9 +84,9 @@ function navigation(mode) {
 
 const routes = Object.fromEntries(modes.map(mode => [mode, navigation(mode)]));
 
-test('four distinct scenes have finite bounds, safe spawns, and only city starts visible', () => {
+test('all city, school, and venue scenes have finite bounds, safe spawns, and only city starts visible', () => {
   assert.deepEqual(Object.keys(world.scenes).sort(), [...modes].sort());
-  assert.equal(new Set(Object.values(world.scenes)).size, 4);
+  assert.equal(new Set(Object.values(world.scenes)).size, modes.length);
   for (const mode of modes) {
     const bounds = world.bounds[mode];
     assert.ok(Object.values(bounds).every(Number.isFinite), `${mode} has invalid bounds`);
@@ -269,7 +269,8 @@ test('every school, classroom, and playground interaction remains reachable', t 
   for (const point of world.interactables) {
     assert.ok(clear(world, point.mode, point), `${point.id}: interaction point is clear`);
     const route = findPath(world.spawns[point.mode], point, world.colliders[point.mode], world.bounds[point.mode], RADIUS);
-    assert.ok(route.length > 0, `${point.id}: reachable from scene entrance`);
+    const atEntrance = Math.hypot(world.spawns[point.mode].x - point.x, world.spawns[point.mode].z - point.z) < 1e-7;
+    assert.ok(atEntrance || route.length > 0, `${point.id}: reachable from scene entrance`);
   }
   for (const ring of world.rings) {
     assert.ok(clear(world, 'recess', ring), `${ring.id}: ring can be approached`);
@@ -286,4 +287,81 @@ test('the river blocks walking on water while all three bridges remain open', t 
   }
   const stopped = moveWithCollisions({ x: 138, z: 50 }, 42, 0, world.colliders.city, world.bounds.city, RADIUS);
   assert.ok(stopped.x < 145, 'walking beside a bridge stops at the river edge');
+});
+
+test('eight enterable venues expose safe arrivals, exits and recognizable discovery stations', () => {
+  const expected = {
+    museum:['fossils','space','inventions','art','earth','history'],
+    cityhall:['vote','services','listening'],cafe:['study','music'],clinic:['heart','lungs','bones'],
+    police:['crossing','help'],fire:['equipment','exit'],
+    zoo:['elephant','giraffe','penguin','tiger','tortoise','habitats'],home:['homework','story','bed']
+  };
+  assert.equal(Object.keys(world.venueInfo).length, 8);
+  for (const [id, stations] of Object.entries(expected)) {
+    const info = world.venueInfo[id];
+    assert.ok(info?.label && info.description);
+    assert.ok(openPoint(info.citySpawn, 'city'), `${id}: exterior arrival remains open`);
+    assert.ok(world.interactables.some(point => point.mode === 'city' && point.action === `venue:${id}`));
+    assert.ok(world.interactables.some(point => point.mode === id && point.action === 'leaveVenue'));
+    for (const suffix of stations) {
+      const stationId = `${id}-${suffix}`;
+      const exhibit = world.exhibits.find(item => item.id === stationId);
+      assert.ok(exhibit?.object && exhibit.mode === id, `${stationId}: visible 3D exhibit exists`);
+      let geometryCount = 0;
+      exhibit.object.traverse(object => { if (object.isMesh && !object.userData.label) geometryCount++; });
+      assert.ok(geometryCount >= 2, `${stationId}: more than a sign is displayed`);
+      assert.ok(world.interactables.some(point => point.mode === id && point.action === `discover:${stationId}`));
+      routes[id].routeTo(exhibit.approach);
+    }
+  }
+});
+
+test('basketball has its own reachable court and keeps the original ring course intact', () => {
+  const { basketball } = world;
+  assert.ok(basketball?.ball.parent === world.scenes.recess, 'the animated ball remains attached after geometry batching');
+  assert.ok(openPoint(basketball.launch, 'recess'));
+  routes.recess.routeTo(basketball.launch);
+  assert.ok(basketball.hoop.y > 4 && basketball.hoop.y < 8, 'hoop has a sensible elevated target');
+  assert.ok(world.rings.every(ring => Math.abs(ring.x - basketball.court.x) > basketball.court.w / 2), 'basketball is outside the ring trail');
+  const before = basketball.ball.position.clone();
+  for (const animation of world.animations) animation(7.5, 1 / 60);
+  assert.ok(before.equals(basketball.ball.position), 'world scenery animations do not take control of the playable ball');
+  assert.ok(world.interactables.some(point => point.mode === 'recess' && point.action === 'basketball'));
+});
+
+test('venue seats, sleeping area, bus stops and helper spots have clear return paths', () => {
+  for (const [mode, seat] of Object.entries(world.seats)) {
+    assert.ok([seat.x, seat.y, seat.z, seat.rotation].every(Number.isFinite));
+    assert.ok(openPoint(seat.exit, mode), `${mode}: leaving the seat does not trap the player`);
+    routes[mode].routeTo(seat.exit);
+  }
+  assert.ok(openPoint(world.sleepSpot.exit, 'home'));
+  routes.home.routeTo(world.sleepSpot.exit);
+  for (const stop of world.busStops) {
+    assert.ok(openPoint(stop, 'city'), `${stop.id}: bus waiting point is clear`);
+    assert.ok(openPoint(stop.vehicle, 'city'), `${stop.id}: vehicle stopping point is clear`);
+    routes.city.routeTo(stop);
+  }
+  for (const helper of world.populationSpots) {
+    assert.ok(openPoint(helper, helper.mode), `${helper.id}: helper stands outside furniture`);
+    routes[helper.mode].routeTo(helper);
+  }
+});
+
+test('zoo habitats and park wildlife include visible animals with finite animated poses', () => {
+  for (const id of ['elephant','giraffe','tiger','tortoise']) assert.ok(world.animals.some(animal => animal.id === id));
+  assert.ok(world.animals.filter(animal => animal.id.startsWith('penguin')).length >= 2);
+  assert.ok(world.wildlife.length >= 5);
+  for (const time of [0, 17, 400]) {
+    for (const animation of world.animations) animation(time, 1 / 60);
+    world.root.updateMatrixWorld(true);
+    for (const object of [...world.animals.map(animal => animal.object), ...world.wildlife]) {
+      let meshes = 0;
+      object.traverse(part => {
+        assert.ok(part.matrixWorld.elements.every(Number.isFinite));
+        if (part.isMesh) meshes++;
+      });
+      assert.ok(meshes > 1, 'an animal has a distinct body and features');
+    }
+  }
 });

@@ -7,8 +7,11 @@ import { createRenderer } from './renderer.js?v=2.1.0';
 import { findPath } from './navigation.js?v=2.1.0';
 import { chooseLessonQuestions, questionReadout } from './learning.js?v=2.1.0';
 import { getLessonVisual, getLessonHint } from './lesson-visuals.js?v=2.1.0';
+import { createPopulation } from './population.js';
+import { createCityAudio } from './audio.js';
+import { createAdventure } from './adventure.js';
 
-const VERSION = '2.1.2';
+const VERSION = '3.0.0';
 const $ = selector => document.querySelector(selector);
 const iconPaths = {
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/><path d="M8 7V3h3"/>',
@@ -50,6 +53,9 @@ let dialogKind = '', activity = '', ride = null, lesson = null, lessonGeneration
 let speakingUntil = 0, lastSpeech = '', toastTimer = 0, transitioning = false, speechToken = 0;
 let ringSet = new Set(), watered = new Set(), nearest = null;
 let autoPath = [], walkMarker = null, autoRing = null, autoPlant = null;
+let adventure = null, characterLift = 0;
+const originalDestinations = ['square','academy','park','library','riverside'];
+const isIndoor = () => !['city','recess','zoo'].includes(mode);
 const previousLessons = new Map(), lessonDrafts = new Map(), activityDrafts = new Map();
 const visited = new Set();
 const input = { left: false, right: false, up: false, down: false, jump: false };
@@ -74,7 +80,7 @@ function persist(preferenceChanges = {}) {
   if (wasSoundOn && !progress.soundEnabled) stopSpeech();
   syncSound();
   $('#save-note').textContent = saved ? 'Progress saved on this device' : 'Progress lasts for this visit · saving is unavailable';
-  $('#star-count').textContent = profile().stars;
+  $('#star-count').textContent = profile().stars + (adventure?.starBonus || 0);
 }
 function toast(message) {
   clearTimeout(toastTimer); $('#toast').textContent = message; $('#toast').hidden = false;
@@ -119,7 +125,8 @@ function renderProfiles() {
   for (const p of PROFILES) {
     const b = document.createElement('button'); b.className = 'explorer-card'; b.dataset.profile = p.id;
     b.setAttribute('aria-label', `Play as ${p.id}`);
-    b.innerHTML = `<span class="avatar">${avatarSVG(p.color)}</span><strong>${p.id}</strong><small>${progress.profiles[p.id].stars ? `${progress.profiles[p.id].stars} stars · continue` : 'Start exploring'}</small>`;
+    const cityProfile=adventure?.profileSummary(p.id);const count=progress.profiles[p.id].stars+(cityProfile?.stars||0);const age=cityProfile?.age||({Asher:7,Joseph:5,Caleb:3}[p.id]);
+    b.innerHTML = `<span class="avatar">${avatarSVG(p.color)}</span><strong>${p.id}</strong><small>${age===3?'Picture play':age===5?'Growing explorer':'Independent explorer'} · ${age}</small><small>${count ? `${count} stars · continue` : 'Start exploring'}</small>`;
     b.onclick = () => startGame(p.id); $('#explorer-choices').append(b);
   }
 }
@@ -139,6 +146,8 @@ const sun = new THREE.DirectionalLight('#fff0d2', 2.25); sun.position.set(-45, 8
 sun.shadow.mapSize.set(1024, 1024); sun.shadow.camera.left = -65; sun.shadow.camera.right = 65; sun.shadow.camera.top = 65; sun.shadow.camera.bottom = -65; sun.shadow.camera.near = 1; sun.shadow.camera.far = 220; sun.shadow.bias = -.0006; sun.shadow.normalBias = .06;
 scene.add(sun, sun.target);
 const world = createWorld(); scene.add(world.root);
+const population = createPopulation(world,{seed:20261206});
+const cityAudio = createCityAudio({getEnabled:()=>progress.soundEnabled});
 const player = createChild({ shirt: PROFILES.find(p => p.id === selected).color }); scene.add(player.root);
 const axel = createAxel(); axel.root.scale.setScalar(.86); scene.add(axel.root);
 const teacher = createTeacher(); teacher.root.position.set(0, .25, -13); world.scenes.classroom.add(teacher.root);
@@ -167,7 +176,7 @@ for (const group of world.occluders) {
 let cameraSnap = true;
 function resize() {
   const width = innerWidth, height = innerHeight;
-  const viewHeight = !started ? (width < 620 ? 80 : 87) : (mode === 'city' ? (width < 620 ? 48 : 45) : mode === 'recess' ? 46 : 35);
+  const viewHeight = !started ? (width < 620 ? 80 : 87) : (mode === 'city' ? (width < 620 ? 48 : 45) : mode === 'recess' ? 46 : mode==='zoo'?48:mode==='museum'?40:35);
   camera.left = -viewHeight * width / height / 2; camera.right = -camera.left; camera.top = viewHeight / 2; camera.bottom = -camera.top; camera.updateProjectionMatrix();
   engine.setSize(width, height);
 }
@@ -183,9 +192,11 @@ function openDialog(kind, title, content, eyebrow = 'WONDER CITY') {
   $('#dialog-close').focus({ preventScroll: true });
 }
 function closeDialog() {
+  const closingKind=dialogKind;
   if (lesson && dialogKind === 'lesson') lessonDrafts.set(selected, lesson);
   resetInput(); stopSpeech(); lessonGeneration++;
   if (dialog.open) dialog.close(); dialogKind = ''; lesson = null;
+  adventure?.onDialogClosed(closingKind);
   $('#world').focus({ preventScroll: true });
 }
 $('#dialog-close').onclick = closeDialog;
@@ -196,6 +207,7 @@ dialog.addEventListener('cancel', event => { event.preventDefault(); closeDialog
 function startGame(name) {
   if (!ready) { queuedProfile = name; $('#loading-status').textContent = `Getting ready for ${name}…`; return; }
   closeDialog(); selected = name; progress.selectedProfile = name;
+  cityAudio.unlock(); adventure?.onStart(name);
   if (welcomeLevelChanged) profile().difficulty = $('#welcome-difficulty').value;
   persist({ selectedProfile:true, difficulty:welcomeLevelChanged }); welcomeLevelChanged = false;
   const draft = activityDrafts.get(name);
@@ -205,29 +217,31 @@ function startGame(name) {
   player.setShirt(PROFILES.find(p => p.id === name).color);
   $('#welcome').hidden = true; $('#hud').hidden = false; $('#child-name').textContent = name;
   changeMode('city', world.spawns.city, true);
-  say(`Welcome, ${name}! I’m Axel. Tap the ground to walk, or use the arrow buttons. Let’s find Wonder Academy on the map.`, true);
+  say(adventure?.age===3?`Hello, ${name}! I’m Axel. Tap a picture in Places, or tap the path to walk with me.`:`Welcome, ${name}! I’m Axel. Tap Places to find school, the museum, the zoo, or home. Your whole city day is ready.`, true);
   syncSound(); updateMission();
 }
 function changeMode(next, spawn = world.spawns[next], immediate = false) {
   closeDialog(); resetInput(); stopSpeech(); ride = null; transitioning = false;
   mode = next; position = { x: spawn.x, z: spawn.z }; jump = { height: 0, velocity: 0, grounded: true }; heading = Math.PI;
+  characterLift=0;population.setCompanion?.(null);
   for (const [name, group] of Object.entries(world.scenes)) group.visible = name === next;
   cameraSnap = true; player.root.visible = true; axel.root.visible = true;
   activity = next === 'recess' ? 'rings' : '';
-  scene.background.set(next === 'classroom' || next === 'hallway' ? '#e6dfcc' : '#c8e5e7'); scene.fog.color.copy(scene.background);
+  scene.background.set(isIndoor() ? '#e6dfcc' : '#c8e5e7'); scene.fog.color.copy(scene.background);
   $('#mini-map-wrap').hidden = next !== 'city';
   $('#world').dataset.mode = mode; resize(); updateMission(); updateHUD();
   if (!immediate && !reduceMotion) { $('#transition').classList.add('active'); setTimeout(() => $('#transition').classList.remove('active'), 160); }
   if (next === 'hallway') say('Welcome to Wonder Academy! Walk to the blue classroom door, or use Explore to choose a room.', true);
   if (next === 'classroom') say('Judah the Lion is at the front. Walk up the middle aisle and press Talk, or choose a lesson with the activity button.', true);
   if (next === 'recess') say('Recess time! Collect all eight golden rings. Jump for the two high rings, and try the slide and swings.', true);
+  adventure?.onModeChange(next);
 }
 
 function syncSound() {
   $('#sound-btn').innerHTML = icon(progress.soundEnabled ? 'sound' : 'mute');
   $('#sound-btn').setAttribute('aria-label', progress.soundEnabled ? 'Turn sound off' : 'Turn sound on');
 }
-function toggleSound() { progress.soundEnabled = !progress.soundEnabled; if (!progress.soundEnabled) stopSpeech(); persist({ soundEnabled:true }); toast(progress.soundEnabled ? 'Sound is on. Captions stay visible.' : 'Sound is off. Keep reading the captions.'); }
+function toggleSound() { progress.soundEnabled = !progress.soundEnabled; if (!progress.soundEnabled) {stopSpeech();cityAudio.stop();}else cityAudio.unlock(); persist({ soundEnabled:true }); toast(progress.soundEnabled ? 'Sound is on. Captions stay visible.' : 'Sound is off. Keep reading the captions.'); }
 $('#sound-btn').onclick = toggleSound;
 $('#repeat-btn').onclick = () => speak($('#axel-message').textContent);
 $('#home-btn').onclick = event => { event.preventDefault(); openPause(); };
@@ -246,6 +260,9 @@ function openPause() {
   $('#level-setting').onchange = e => { profile().difficulty = e.target.value; persist({ difficulty:true }); toast(`Learning level: ${e.target.value === 'starter' ? 'Starter' : 'Explorer'}`); };
   $('#settings-sound').onclick = () => { toggleSound(); $('#settings-sound').textContent = progress.soundEnabled ? 'Sound on' : 'Sound off'; };
   $('#resume-btn').onclick = closeDialog;
+  const extra=document.createElement('div');extra.className='button-row';extra.innerHTML='<button class="secondary-btn" id="pause-my-day">☀️ My day</button><button class="secondary-btn" id="pause-play-settings">🌱 Age & help settings</button>';$('#dialog-content').append(extra);
+  $('#pause-my-day').onclick=()=>adventure.openDay();$('#pause-play-settings').onclick=()=>adventure.openSettings();
+  if(adventure?.age===3)$('#level-setting').closest('.settings-row').hidden=true;
   $('#switch-profile').onclick = () => { activityDrafts.set(selected,{rings:[...ringSet],plants:[...watered]}); closeDialog(); started = false; resetInput(); ride = null; jump = {height:0,velocity:0,grounded:true}; activity = ''; welcomeLevelChanged = false; renderProfiles(); $('#welcome-difficulty').value = profile().difficulty; $('#welcome').hidden = false; $('#hud').hidden = true; mode = 'city'; for (const [key,g] of Object.entries(world.scenes)) g.visible = key === 'city'; cameraSnap = true; resize(); };
 }
 
@@ -254,13 +271,14 @@ addEventListener('storage', event => {
   try {
     progress = mergeProgress(progress, JSON.parse(event.newValue), { activeProfile:selected });
     persist();
-    if (visited.size === world.landmarks.length && !profile().stamps.includes('explorer')) award('explorer');
+    if (originalDestinations.every(id=>visited.has(id)) && !profile().stamps.includes('explorer')) award('explorer');
     if (started) updateMission(); else renderProfiles();
     if (!progress.soundEnabled) stopSpeech();
   } catch { /* Another tab's malformed write cannot interrupt this adventure. */ }
 });
 
 function openMap() {
+  if(adventure)return adventure.openMap();
   openDialog('map', 'Where shall we go?', `<p class="dialog-copy">Choose a place to travel there with Axel. You can also explore every street on foot.</p><div class="map-layout"><canvas id="large-map" class="large-map" width="600" height="600" aria-label="Map of Wonder City with five destinations"></canvas><div class="map-destinations"></div></div><p class="map-footnote">The school has a hallway, a classroom, and an outdoor playground. All places are open from the start.</p>`, 'WONDER CITY MAP');
   const details = { square:['home','Fountain & city streets'],academy:['book','Teacher & learning'],park:['leaf','Help the garden grow'],library:['book','A little reading adventure'],riverside:['water','River & bridges'] };
   for (const place of world.landmarks) {
@@ -274,6 +292,7 @@ function openMap() {
 $('#map-btn').onclick = openMap;
 $('#mission-btn').onclick = followMission;
 function followMission() {
+  if(adventure?.followMission())return;
   if (mode === 'classroom') return openSubjects();
   if (mode === 'recess' || mode === 'hallway') return openExplore();
   if (activity === 'garden') return guidePlant();
@@ -286,26 +305,30 @@ function travel(id) {
   const place = world.landmarks.find(l => l.id === id); if (!place) return;
   activity = ''; changeMode('city', { x: place.x, z: place.z + 2 }); markVisited(id);
   const messages = { square:'Town Square is a good place to start. There are streets, shops, and parks in every direction.',academy:'Here’s Wonder Academy! Its big sign is above the doors. Press Enter school to go inside.',park:'These four plants could use a drink. Start the garden activity, then walk close to each plant and press Water.',library:'Welcome to the Story Library. Press Read to start a short reading adventure.',riverside:'We made it to River Walk! Come close to the sign and discover how bridges connect our city.' };
-  say(messages[id], true); updateHUD();
+  say(messages[id]||`Here is ${place.label}. Tap Go in to step inside.`, true); updateHUD();
   if (id === 'park' && watered.size < 4) startGarden();
 }
 function markVisited(id) {
+  if(!originalDestinations.includes(id))return;
   if (!selected || visited.has(id)) return; visited.add(id);
   profile().visitedDestinations = [...visited]; persist();
-  if (visited.size === world.landmarks.length) award('explorer');
+  if (originalDestinations.every(place=>visited.has(place))) award('explorer');
 }
 function openPassport() {
   openDialog('passport', `${selected}’s adventure passport`, `<div class="passport-summary"><span>${icon('star')}</span><strong>${profile().stars}</strong><span>stars earned<br><small>${profile().completedQuestions.length} questions learned · ${profile().stamps.length} stamps collected</small></span></div><div class="stamp-grid">${stamps.map(s => `<div class="stamp ${profile().stamps.includes(s.id) ? 'earned' : ''}"><span class="stamp-icon">${icon(s.icon)}</span><b>${s.title}</b><small>${profile().stamps.includes(s.id) ? 'Stamp collected ✓' : s.text}</small></div>`).join('')}</div><p class="map-footnote">Stars celebrate new learning. Repeating an answer or activity is always welcome; each new question and stamp earns one star.</p>`, 'YOUR DISCOVERIES');
+  if(adventure){$('.passport-summary strong').textContent=profile().stars+adventure.starBonus;$('#dialog-content').insertAdjacentHTML('beforeend',adventure.passportHTML());adventure.bindPassport();}
 }
 $('#passport-btn').onclick = openPassport;
 
 function openExplore() {
+  if(adventure?.openVenue())return;
   if (mode === 'city') return openMap();
   if (mode === 'recess') {
     openDialog('recess', 'Choose your playground adventure', `<p class="dialog-copy">Tap a golden ring to walk toward it. Jump for the two high rings. There is no time limit.</p><div class="button-row"><button class="primary-btn" id="continue-rings">${icon('flag')}${ringSet.size === 8 ? 'Keep playing' : `Keep collecting · ${ringSet.size}/8`}</button>${ringSet.size < 8 ? '<button class="secondary-btn" id="guide-ring">Help me find a ring</button>' : ''}<button class="secondary-btn" id="restart-rings">Start rings again</button><button class="secondary-btn" id="go-slide">Ride the slide</button><button class="secondary-btn" id="go-swing">Try the swing</button><button class="secondary-btn" id="go-school">Return to school</button></div>`, 'RECESS');
     $('#continue-rings').onclick = closeDialog; $('#restart-rings').onclick = restartRings;
     if ($('#guide-ring')) $('#guide-ring').onclick = () => { closeDialog(); guideRing(); };
     $('#go-slide').onclick = () => { closeDialog(); startRide('slide'); }; $('#go-swing').onclick = () => { closeDialog(); startRide('swing'); };
+    const ball=document.createElement('button');ball.className='primary-btn';ball.textContent='🏀 Play basketball';ball.id='go-basketball';ball.onclick=()=>adventure.openBasketballIntro();$('#dialog-content .button-row').prepend(ball);
     $('#go-school').onclick = () => changeMode('hallway', { x:7,z:-12 }); return;
   }
   openDialog('school', 'Welcome to Wonder Academy', `<p class="dialog-copy">Choose a room, or close this panel and walk there. Your teacher has a short lesson ready for you.</p><div class="subject-grid"><button class="subject-btn" id="go-lesson"><span class="subject-symbol">${icon('book')}</span><b>Classroom</b><small>Learn with the teacher</small></button><button class="subject-btn" id="go-recess"><span class="subject-symbol">${icon('flag')}</span><b>Recess</b><small>Rings, slide, and swings</small></button></div><div class="button-row"><button class="secondary-btn" id="go-hall">Walk the hallway</button><button class="secondary-btn" id="go-city">Return to the city</button></div>`, 'WONDER ACADEMY');
@@ -314,13 +337,14 @@ function openExplore() {
   $('#go-hall').onclick = () => changeMode('hallway'); $('#go-city').onclick = () => changeMode('city', {x:70,z:-21});
 }
 function openSubjects() {
-  const draft = lessonDrafts.get(selected);
+  const draft = adventure?.age===3?null:lessonDrafts.get(selected);
   openDialog('subjects', 'What shall we learn?', `<p class="dialog-copy">Hello, ${selected}! I’m Judah the Lion. Choose a subject. We’ll look, listen, and work through three questions together.</p>${draft ? `<div class="button-row"><button class="primary-btn" id="resume-lesson">${icon('play')}Continue ${SUBJECTS.find(s=>s.id===draft.subject).label.toLowerCase()} · question ${draft.index+1} of 3</button></div>` : ''}<div class="subject-grid">${SUBJECTS.map(s => `<button class="subject-btn" data-subject="${s.id}"><span class="subject-symbol">${s.icon}</span><b>${s.label}</b><small>3 questions · ${profile().difficulty === 'starter' ? 'Starter' : 'Explorer'}</small></button>`).join('')}</div><p class="map-footnote">Look at the picture and listen to every choice. You can change your learning level from Pause.</p>`, 'JUDAH THE LION');
   document.querySelectorAll('[data-subject]').forEach(b => b.onclick = () => beginLesson(b.dataset.subject, 'academy'));
   if (draft) $('#resume-lesson').onclick = () => { lesson = draft; renderLesson(); };
   speak(`Welcome, ${selected}! I’m Judah the Lion. Choose reading, math, science, or our world, and we’ll learn together.`);
 }
 function beginLesson(subject, destination) {
+  if(adventure?.age===3)return adventure.openEarlyLesson(subject,destination);
   const difficulty = profile().difficulty, bank = LESSONS[subject][difficulty];
   const historyKey = `${selected}:${subject}:${difficulty}`;
   const questions = chooseLessonQuestions(bank,profile().completedQuestions,{previousIds:previousLessons.get(historyKey)});
@@ -366,6 +390,7 @@ function answerQuestion(current, answer, button) {
   speak(`Yes! ${question.explanation}`);
 }
 function finishLesson(current) {
+  adventure?.recordSchoolLesson(current.destination);
   const newStamp = award(current.destination, false); lesson = null; lessonDrafts.delete(selected);
   openDialog('success', 'A little more learned', `<div class="success-body"><span class="success-emblem">${icon('book')}</span><h3>Three thoughtful answers!</h3><p>You completed your ${SUBJECTS.find(s => s.id === current.subject).label.toLowerCase()} lesson.${newStamp ? ' There’s a new stamp in your adventure passport.' : ' Practicing helps your understanding grow.'}</p><div class="button-row"><button id="lesson-recess" class="primary-btn">Go to recess</button><button id="another-lesson" class="secondary-btn">Choose another lesson</button><button id="lesson-done" class="secondary-btn">Keep exploring</button></div></div>`, 'LESSON COMPLETE');
   $('#lesson-recess').onclick = () => changeMode('recess');
@@ -403,6 +428,7 @@ function collectRings() {
       ringSet.add(ring.id); ring.mesh.visible = false; tone(600 + ringSet.size * 50); updateMission();
       if (ringSet.size < 8) say(`${ringSet.size} of 8 rings found. ${8-ringSet.size} more to discover!`);
       if (ringSet.size === 8) {
+        adventure?.recordRecess();
         award('recess');
         openDialog('success','You found every ring!',`<div class="success-body"><span class="success-emblem">${icon('flag')}</span><h3>8 rings. A whole adventure.</h3><p>You explored the playground and jumped for the high rings. Your Playground Explorer stamp is in your passport.</p><div class="button-row"><button id="play-again" class="primary-btn">Play again</button><button id="free-play" class="secondary-btn">Stay for free play</button><button id="rings-school" class="secondary-btn">Return to school</button></div></div>`,'RECESS COMPLETE');
         $('#play-again').onclick = restartRings; $('#free-play').onclick = closeDialog; $('#rings-school').onclick = () => changeMode('hallway',{x:7,z:-12});
@@ -423,6 +449,7 @@ function tone(frequency) {
 function startRide(type) {
   if (mode !== 'recess') changeMode('recess');
   resetInput(); jump = {height:0,velocity:0,grounded:true}; ride = {type,time:0};
+  adventure?.recordRecess();
   position = type === 'slide' ? {x:-20,z:-19.1} : {x:20,z:-12}; cameraSnap = true;
   say(type === 'slide' ? 'Up the steps… then down we go! You’ll land on the soft mat.' : 'Hold on! A gentle swing back and forth. Press Stop whenever you want.', true);
   updateHUD();
@@ -443,7 +470,9 @@ function updateRide(dt) {
 function stopRide() { if(!ride)return; const type=ride.type;ride=null;position=type==='slide'?{x:-20,z:-6}:{x:20,z:-7};jump={height:0,velocity:0,grounded:true};resetInput();say('Back on the playground. What shall we try next?'); }
 
 function act(action) {
+  if(adventure?.contextualAction())return;
   if (ride) return stopRide();
+  if(adventure?.handleAction(action))return;
   if (!action) return openExplore();
   if (action.startsWith('water:')) return waterPlant(action.slice(6));
   switch(action) {
@@ -471,10 +500,26 @@ function act(action) {
 $('#action-btn').onclick = () => act(nearest?.action);
 $('#jump-btn').onclick = () => { if(started&&!dialog.open&&!ride)input.jump=true; };
 document.querySelectorAll('[data-move]').forEach(button => {
-  button.addEventListener('pointerdown',event=>{if(!started||dialog.open||ride)return;event.preventDefault();autoPath=[];autoRing=null;autoPlant=null;walkMarker.visible=false;input[button.dataset.move]=true;button.classList.add('held');try{button.setPointerCapture(event.pointerId);}catch{}});
+  let held=false, pressedAt=0, tapTimer=0;
   const release=()=>{input[button.dataset.move]=false;button.classList.remove('held');};
-  for(const type of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(type,release);
-  button.addEventListener('click',event=>{if(event.detail===0&&started&&!dialog.open&&!ride){const key=button.dataset.move;input[key]=true;autoPath=[];autoRing=null;autoPlant=null;walkMarker.visible=false;setTimeout(()=>input[key]=false,180);}});
+  button.addEventListener('pointerdown',event=>{
+    if(!started||dialog.open||ride||adventure?.beforeManualInput()===false)return;
+    event.preventDefault();clearTimeout(tapTimer);held=true;pressedAt=performance.now();
+    autoPath=[];autoRing=null;autoPlant=null;walkMarker.visible=false;
+    input[button.dataset.move]=true;button.classList.add('held');
+    try{button.setPointerCapture(event.pointerId);}catch{}
+  });
+  button.addEventListener('pointerup',()=>{
+    if(!held)return;held=false;
+    if(adventure?.age<=5&&performance.now()-pressedAt<180&&started&&!dialog.open){tapTimer=setTimeout(release,190);}
+    else release();
+  });
+  for(const type of ['pointercancel','lostpointercapture'])button.addEventListener(type,()=>{if(held){held=false;clearTimeout(tapTimer);release();}});
+  button.addEventListener('click',event=>{
+    if(event.detail===0&&started&&!dialog.open&&!ride&&adventure?.beforeManualInput()!==false){
+      clearTimeout(tapTimer);input[button.dataset.move]=true;autoPath=[];autoRing=null;autoPlant=null;walkMarker.visible=false;tapTimer=setTimeout(release,190);
+    }
+  });
   button.addEventListener('contextmenu',event=>event.preventDefault());
 });
 const keyMap={arrowup:'up',w:'up',arrowdown:'down',s:'down',arrowleft:'left',a:'left',arrowright:'right',d:'right'};
@@ -484,7 +529,7 @@ addEventListener('keydown',event=>{
   if(dialog.open)return;
   // Space/Enter must still activate a keyboard-focused interface button.
   if ((key===' '||key==='enter') && ['BUTTON','A'].includes(document.activeElement?.tagName)) return;
-  if(keyMap[key]){event.preventDefault();autoPath=[];autoRing=null;autoPlant=null;walkMarker.visible=false;input[keyMap[key]]=true;}
+  if(keyMap[key]){event.preventDefault();if(adventure?.beforeManualInput()===false)return;autoPath=[];autoRing=null;autoPlant=null;walkMarker.visible=false;input[keyMap[key]]=true;}
   else if(key===' '){event.preventDefault();if(!event.repeat&&!ride)input.jump=true;}
   else if(!event.repeat&&key==='e'){event.preventDefault();act(nearest?.action);}
   else if(!event.repeat&&key==='m'){event.preventDefault();openMap();}
@@ -492,8 +537,9 @@ addEventListener('keydown',event=>{
   else if(!event.repeat&&key==='escape'){event.preventDefault();openPause();}
 });
 addEventListener('keyup',event=>{const key=event.key.toLowerCase();if(keyMap[key])input[keyMap[key]]=false;});
-addEventListener('blur',()=>{resetInput();stopSpeech();});
-document.addEventListener('visibilitychange',()=>{resetInput();stopSpeech();lastTime=performance.now();if(document.hidden&&started&&!dialog.open)openPause();});
+addEventListener('blur',()=>{resetInput();stopSpeech();cityAudio.stop();});
+document.addEventListener('visibilitychange',()=>{resetInput();stopSpeech();lastTime=performance.now();if(document.hidden){adventure?.onPageHidden();if(started&&!dialog.open)openPause();}});
+document.addEventListener('pointerdown',()=>{if(progress.soundEnabled)cityAudio.unlock();},{passive:true});
 
 // Tap a visible patch of ground and find a safe walking route around buildings.
 // Direction buttons always take over immediately; opening a panel cancels walking.
@@ -526,10 +572,11 @@ engine.canvas.addEventListener('pointerup',event=>{
   if(!started||dialog.open||ride||!pointerStart)return;
   if(Math.hypot(event.clientX-pointerStart.x,event.clientY-pointerStart.y)>12){pointerStart=null;return;}
   pointerStart=null;
+  if(adventure?.beforeManualInput()===false)return;
   const rect=engine.canvas.getBoundingClientRect();const x=event.clientX-rect.left,y=event.clientY-rect.top;
   walkRay.setFromCamera(new THREE.Vector2(x/rect.width*2-1,1-y/rect.height*2),camera);
   const point=walkRay.ray.intersectPlane(groundPlane,new THREE.Vector3());if(!point)return;
-  let destination={x:point.x,z:point.z}, ringTarget=null, plantTarget=null;
+  let destination={x:point.x,z:point.z}, ringTarget=null, plantTarget=null, interactionTarget=null;
   if(mode==='recess'){
     let closest=34;
     for(const ring of world.rings){if(ringSet.has(ring.id))continue;const p=ring.mesh.getWorldPosition(new THREE.Vector3()).project(camera);const d=Math.hypot((p.x*.5+.5)*rect.width-x,(.5-p.y*.5)*rect.height-y);if(d<closest){closest=d;destination={x:ring.x,z:ring.z};ringTarget=ring;}}
@@ -539,10 +586,17 @@ engine.canvas.addEventListener('pointerup',event=>{
     for(const plant of world.plants){if(watered.has(plant.id))continue;const p=plant.bloom.getWorldPosition(new THREE.Vector3()).project(camera);const d=Math.hypot((p.x*.5+.5)*rect.width-x,(.5-p.y*.5)*rect.height-y);if(d<closest){closest=d;destination=plant.approach;plantTarget=plant;}}
     if(plantTarget){activity='garden';updateMission();}
   }
-  walkTo(destination,{ring:ringTarget,plant:plantTarget});
+  if(!ringTarget&&!plantTarget){
+    let closest=42;
+    for(const candidate of world.interactables){if(candidate.mode!==mode)continue;const p=new THREE.Vector3(candidate.x,3,candidate.z).project(camera);const d=Math.hypot((p.x*.5+.5)*rect.width-x,(.5-p.y*.5)*rect.height-y);if(d<closest){closest=d;destination={x:candidate.x,z:candidate.z};interactionTarget=candidate;}}
+  }
+  const result=walkTo(destination,{ring:ringTarget,plant:plantTarget});
+  if(interactionTarget){if(result==='arrived')act(interactionTarget.action);else if(result)adventure.queueInteraction(interactionTarget);}
 });
 
 function updateMission() {
+  const cityMission=adventure?.mission();
+  if(cityMission){$('#mission-title').textContent=cityMission.title;$('#mission-description').textContent=cityMission.description;$('#mission-btn').textContent=cityMission.button;$('#mission-progress').innerHTML=Array.from({length:cityMission.total},(_,i)=>`<i class="${i<cityMission.count?'done':''}"></i>`).join('');$('#mission-progress').setAttribute('aria-label',`${cityMission.count} of ${cityMission.total} complete`);return;}
   let title,description,count=0,total=1;
   if(mode==='recess'){title=ringSet.size===8?'Play your own way':'Follow the golden rings';description=ringSet.size===8?'Try the slide, ride the swing, or play the ring trail again.':'Find eight rings around the playground. Jump for the two high ones.';count=ringSet.size;total=8;}
   else if(activity==='garden'){title='Help the garden grow';description='Walk up to each plant and press Water.';count=watered.size;total=4;}
@@ -567,12 +621,12 @@ function updateMission() {
 function updateHUD() {
   if(!started)return;
   nearest=null;let best=6.3;
-  for(const point of world.interactables){if(point.mode!==mode)continue;const distance=Math.hypot(position.x-point.x,position.z-point.z);if(distance<best){best=distance;nearest=point;}}
+  for(const point of world.interactables){if(point.mode!==mode)continue;const distance=Math.hypot(position.x-point.x,position.z-point.z);if(distance<best&&distance<(point.radius||6.3)){best=distance;nearest=point;}}
   if(mode==='city'&&activity==='garden')for(const plant of world.plants){if(watered.has(plant.id))continue;const distance=Math.hypot(position.x-plant.x,position.z-plant.z);if(distance<4.4){nearest={action:'water:'+plant.id,label:'Water plant'};break;}}
   const labels={enterSchool:'Enter school',enterClassroom:'Classroom',enterRecess:'Recess',exitSchool:'City',exitClassroom:'Hallway',exitRecess:'School',teacher:'Talk',garden:'Garden',library:'Read',riverside:'Discover',slide:'Slide',swing:'Swing'};
-  $('#action-label').textContent=ride?'Stop':nearest?(nearest.action.startsWith('water:')?'Water':labels[nearest.action]||'Explore'):'Explore';
+  $('#action-label').textContent=ride?'Stop':adventure?.actionLabel(nearest?.action)||(nearest?(nearest.action.startsWith('water:')?'Water':labels[nearest.action]||'Look'):'Explore');
   $('#action-btn').classList.toggle('near',Boolean(nearest)||Boolean(ride));$('#jump-btn').disabled=Boolean(ride);
-  let locationName={hallway:'School Hallway',classroom:'Wonder Classroom',recess:'Recess Playground'}[mode];
+  let locationName=world.venueInfo?.[mode]?.label||{hallway:'School Hallway',classroom:'Wonder Classroom',recess:'Recess Playground'}[mode];
   if(mode==='city'){
     const closest=world.landmarks.reduce((a,b)=>Math.hypot(position.x-a.x,position.z-a.z)<Math.hypot(position.x-b.x,position.z-b.z)?a:b);
     const distance=Math.hypot(position.x-closest.x,position.z-closest.z);
@@ -582,12 +636,14 @@ function updateHUD() {
   }
   $('#place-name').textContent=locationName;
   const status=$('#activity-status');status.hidden=mode!=='recess'&&activity!=='garden';status.textContent=mode==='recess'?`${ringSet.size} / 8 rings${ride?' · '+(ride.type==='slide'?'Slide ride':'Swing ride'):''}`:`${watered.size} / 4 plants watered`;
+  if(adventure?.status){status.hidden=false;status.textContent=adventure.status;}
+  $('#star-count').textContent=profile().stars+(adventure?.starBonus||0);
   $('#world').setAttribute('aria-label',`${selected} exploring ${locationName}. ${nearest?nearest.label+'.':''}`);
   $('#world').dataset.position=`${position.x.toFixed(2)},${position.z.toFixed(2)}`;
 }
 function drawMap(canvas,large=false){
   if(!canvas)return;const ctx=canvas.getContext('2d');if(!ctx)return;
-  const size=canvas.width, scale=size/(large?390:185), center=large?{x:18,z:0}:position;
+  const size=canvas.width, scale=size/(large?590:185), center=large?{x:0,z:0}:position;
   ctx.clearRect(0,0,size,size);ctx.fillStyle='#dce6c9';ctx.fillRect(0,0,size,size);
   const px=x=>size/2+(x-center.x)*scale,pz=z=>size/2+(z-center.z)*scale;
   for(const f of world.mapFeatures){ctx.fillStyle=f.color;ctx.fillRect(px(f.x-f.w/2),pz(f.z-f.d/2),f.w*scale,f.d*scale);}
@@ -598,7 +654,7 @@ function drawMap(canvas,large=false){
 
 function updateCamera(dt) {
   if(!started){target.set(18,1,-15);desiredCamera.set(70,73,85);}
-  else {target.set(position.x,2.2,position.z);const indoor=mode==='hallway'||mode==='classroom';desiredCamera.copy(target).add(indoor?new THREE.Vector3(0,29,34):new THREE.Vector3(18,31,37));}
+  else {target.set(position.x,2.2,position.z);desiredCamera.copy(target).add(isIndoor()?new THREE.Vector3(0,29,34):new THREE.Vector3(18,31,37));}
   const blend=cameraSnap?1:1-Math.exp(-dt*(reduceMotion?14:6));cameraTarget.lerp(target,blend);camera.position.lerp(desiredCamera,blend);camera.lookAt(cameraTarget);camera.updateMatrixWorld();cameraSnap=false;
   // Test the actual camera position; smoothing cannot carry it behind an opaque building.
   if(mode==='city'){
@@ -621,9 +677,9 @@ function animateFrame(now) {
   let moving=false;
   if(started&&!paused){
     if(ride)updateRide(dt);
-    else{
+    else if(!adventure?.isTraveling&&!adventure?.isPlaying&&!adventure?.isSleeping){
       const axis=normalizeMovement((input.right?1:0)-(input.left?1:0),(input.down?1:0)-(input.up?1:0));
-      const indoor=mode==='hallway'||mode==='classroom';
+      const indoor=isIndoor();
       let dx=indoor?axis.x:axis.x*.899+axis.z*.438,dz=indoor?axis.z:axis.z*.899-axis.x*.438;
       const speed=mode==='city'?13:mode==='recess'?10:8;
       let distance=speed*dt;
@@ -648,16 +704,21 @@ function animateFrame(now) {
       for(let step=0;step<jumpSteps;step++)jump=stepJump(jump,dt/jumpSteps,step===0&&input.jump);
       input.jump=false;collectRings();
     }
+    if(adventure?.isPlaying){jump=stepJump(jump,Math.min(dt,.04),input.jump);input.jump=false;}
   }
+  adventure?.update(dt,paused);
   if(!started)position={x:0,z:18};
-  player.root.position.set(position.x,jump.height+.26,position.z);player.root.rotation.y=heading;
-  const ridingSeated = ride?.type==='swing'||(ride?.type==='slide'&&ride.time>1.6);
+  player.root.visible=!adventure?.isPassenger;axel.root.visible=!adventure?.isPassenger;
+  player.root.position.set(position.x,jump.height+characterLift+.26,position.z);player.root.rotation.y=heading;player.root.rotation.x=adventure?.isSleeping?-Math.PI/2:0;
+  const ridingSeated = adventure?.isSeated||ride?.type==='swing'||(ride?.type==='slide'&&ride.time>1.6);
   if(ride?.type==='slide'&&ride.time>1.6)player.root.position.y=Math.max(.26,player.root.position.y-.8);
   player.animate({time:elapsed,dt,moving:!paused&&moving,jumping:!ride&&jump.height>.1,speaking:false,seated:ridingSeated});
   const follow=new THREE.Vector3(position.x+2.3, .9,position.z+2);axel.root.position.lerp(follow, cameraSnap?1:1-Math.exp(-dt*5));axel.root.position.y=.9+Math.sin(elapsed*3)*.07;axel.root.rotation.y=heading;
   axel.animate(elapsed,dt,moving);
   playerShadow.position.set(position.x,.31,position.z);playerShadow.scale.setScalar(Math.max(.55,1-jump.height*.12));axelShadow.position.set(axel.root.position.x,.3,axel.root.position.z);
   teacher.animate({time:elapsed,dt,speaking:mode==='classroom'&&now<speakingUntil});children.forEach((child,i)=>child.animate({time:elapsed+i,dt,seated:true}));hallFriend.animate({time:elapsed,dt});
+  population.update(dt,elapsed,{mode,position,paused:dialog.open||!started});
+  $('#scene-wash').classList.toggle('night-time',Boolean(adventure?.isSleeping));
   world.animations.forEach(fn=>fn(elapsed,dt));
   if(ride?.type==='swing'&&world.swingSeats) world.swingSeats[0].rotation.x=ride.angle||0;
   sun.position.set(position.x-45,80,position.z+40);sun.target.position.set(position.x,0,position.z);
@@ -666,6 +727,20 @@ function animateFrame(now) {
   const interval=engine.kind==='compatibility'?1000/24:0;
   if(now-lastDraw>=interval){engine.render(scene,camera);lastDraw=now;$('#world').dataset.renderMs=engine.stats.frameMs.toFixed(1);}
 }
+
+adventure=createAdventure({
+  world,population,audio:cityAudio,storage:progressStorage,preview:testing,
+  getState:()=>({mode,position,selected,started,activity,ride}),
+  openDialog,closeDialog,say,speak,toast,changeMode,travel,walkTo,openSubjects,
+  stopWalking:resetInput,
+  setPosition:(point,rotation=heading,height=0)=>{const distance=Math.hypot(point.x-position.x,point.z-position.z);position={x:point.x,z:point.z};heading=rotation;characterLift=height;jump={height:0,velocity:0,grounded:true};if(distance>30)cameraSnap=true;},
+  jump:()=>{input.jump=true;},
+  refresh:()=>{if(started){updateMission();updateHUD();}},
+  completedQuestions:()=>profile().completedQuestions,
+  onEarlyQuestion:id=>{progress=completeQuestion(progress,selected,id);persist();},
+  onEarlyLessonComplete:destination=>award(destination,false),
+});
+renderProfiles();
 
 // Readiness follows a successful render, not merely completion of character selection.
 updateCamera(1);engine.render(scene,camera);ready=true;window.__wonderBooted=true;$('#startup-error').hidden=true;

@@ -2,7 +2,7 @@
 
 Interactive family learning library for Asher, Joseph and Caleb. No private child records are stored in this public repository.
 
-## Wonder City 2.1
+## Wonder City 3.0
 
 A static, browser-based educational adventure. Explore with Axel the axolotl,
 visit Wonder Academy, complete short lessons, and play in the school playground.
@@ -32,6 +32,72 @@ stamp is rewarded only once.
 Recess includes an eight-ring route with two jumping pickups, a slide ride, a
 swing ride, free play, and replay. Discovery Park has four plants to water. Five
 city destinations support exploration; six passport stamps provide goals.
+
+
+### A whole day in the city
+
+The city now has twelve explorable scenes. In addition to the city, school
+hallway, classroom, and playground, enter the museum, City Hall, café, clinic,
+police station, fire station, zoo, and an apartment home. Every venue has real
+walkable geometry, activity markers, an activity chooser, and an exit. Museum
+stations explore fossils, space, inventions, art, rocks, and evidence from the
+past. Six zoo stations introduce animal features and habitats. Civic activities
+include listening, shared services, and a fictional vote.
+
+Twenty local computer-controlled characters stroll, talk, and can accompany the
+child within the current scene. Eight cars/buses travel along lanes and wait at
+nine signals, yielding to pedestrians. This is a single-player game with local
+characters; it does not connect children to strangers online.
+
+My day connects classroom learning, recess, a school bell, a bus or family-car
+ride, homework, a bedtime story, sleep, and the next day. The bell becomes ready
+after a classroom lesson and recess activity, or eight minutes of active play.
+The child can finish exploring, leave early, or skip the ride animation. Menus
+and hidden browser tabs do not advance the school-day clock. Discoveries remain
+saved when a new city day begins.
+
+Recess adds a playable basketball court, ball trajectories, counting, and
+stage-adjusted aiming help. The café has a seat for study, a five-note listening
+and memory activity, free keyboard play, and original short radio arrangements.
+The same radio is available in the family car. All music is synthesized locally;
+no external media or account is needed. The clinic's interactive checkup is a
+pretend anatomy lesson, never a medical measurement or diagnosis.
+
+### Ages and accessible controls
+
+Asher starts with the age-7 city activities and independent exploration;
+Joseph starts with age-5 activities and moderate help; Caleb starts with age-3
+picture activities and guided movement. These are adjustable starting points,
+not claims to assess a child's abilities. Pause → Age & help settings changes
+the stage and assistance separately for each child. Existing school lesson
+Starter/Explorer preferences are preserved.
+
+There are 26 city discovery stations, each with three distinct age forms (78
+forms total). Early learners receive two pictured choices, short spoken prompts,
+a four-place map page, larger buttons, and assisted basketball. Caleb's school
+lessons use 16 simple picture tasks, including counting, matching, first words,
+animals, and familiar places. Completed picture questions save individual stars
+and unseen questions are preferred on future visits. Ages 5 and 7 receive
+increasing comparison and reasoning tasks. Wrong answers never remove earned
+work. All new learning tasks can be replayed without timers.
+
+The day, age/help preferences, and city discoveries are stored separately under
+`wonder-city.life.v1`, with a merged recovery copy at
+`wonder-city.life.v1.backup`. The device preview prefixes both original and new
+save keys with `preview.`. No child birth dates, health measurements, messages,
+or private records are collected.
+
+### Additional modules
+
+- `game/adventure.js`: venues, day UI, music, basketball, checkup, ride, home and stories.
+- `game/city-content.js`: 26 sourced stations, three age forms, inline SVGs, original stories.
+- `game/city-life.js`: validated day state, stage preferences, discovery merging and recovery.
+- `game/preschool.js`: early picture tasks and unseen-first lesson selection.
+- `game/population.js`: local people, companions, traffic, signals, safe vehicle control.
+- `game/audio.js`: gesture-unlocked notes, short original radio music, and school bell.
+
+Factual exhibits include their primary-source links. Wonder City's residents,
+monument, civic vote and bedtime stories are fictional and identified as such.
 
 ### Run locally
 

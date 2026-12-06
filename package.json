@@ -1,11 +1,11 @@
 {
   "name": "wonder-city-adventure",
-  "version": "2.1.2",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.mjs",
-    "check": "node --check game/app.js && node --check game/world.js && node --check game/characters.js && node --check game/renderer.js && node --check game/core.js && node --check game/content.js && node --check game/navigation.js && node --check game/learning.js && node --check game/lesson-visuals.js",
+    "check": "node --check game/adventure.js && node --check game/app.js && node --check game/audio.js && node --check game/characters.js && node --check game/city-content.js && node --check game/city-life.js && node --check game/content.js && node --check game/core.js && node --check game/learning.js && node --check game/lesson-visuals.js && node --check game/navigation.js && node --check game/population.js && node --check game/preschool.js && node --check game/renderer.js && node --check game/world.js",
     "start": "python3 -m http.server 8080",
     "release:preview": "node scripts/prepare-release.mjs",
     "release:promote": "node scripts/prepare-release.mjs --promote"
