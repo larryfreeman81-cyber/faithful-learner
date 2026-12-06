@@ -15,9 +15,9 @@ Production site: https://wonder-city-adventure.onrender.com/
 - Tap or click the ground to walk around obstacles. WASD, arrow keys, and the
   on-screen direction buttons also work and immediately take over from a route.
 - Press Space or Jump to jump. Press E or the action button to talk, enter, or play.
-- Press M or the map button to travel to Town Square, Wonder Academy, Discovery
-  Park, Story Library, River Walk, or the playground.
-- Pause opens learning level, sound, and profile controls.
+- Press M or Places to choose from thirteen city landmarks and the playground.
+  The youngest stage shows four large destination pictures per page.
+- Pause opens learning stage, assistance, lesson level, sound, and profile controls.
 
 The school has separate hallway, classroom, and recess spaces. Judah the Lion,
 wearing a plain forehead wrap, teaches in the classroom; Axel remains the
@@ -31,7 +31,8 @@ stamp is rewarded only once.
 
 Recess includes an eight-ring route with two jumping pickups, a slide ride, a
 swing ride, free play, and replay. Discovery Park has four plants to water. Five
-city destinations support exploration; six passport stamps provide goals.
+original city destinations retain their six passport stamps alongside the new
+city discovery badges.
 
 
 ### A whole day in the city
@@ -127,9 +128,12 @@ npm test
 npm run check
 ```
 
-Tests cover validated progress storage, profile isolation, duplicate awards,
-partial destination visits, jump physics, collision sliding, reachable routes,
-scene boundaries, question data, and finite character/world transforms.
+The 120 automated checks cover validated progress storage, profile isolation,
+duplicate awards, partial destination visits, jump physics, collision sliding,
+reachable routes, scene boundaries, age-specific question data, city-day
+transitions, audio scheduling, traffic signals, full bus and family-car journeys,
+and finite character/world transforms. Journey checks include slow frames so
+traffic cannot lose elapsed time or deadlock at the boarding stop.
 
 Browser verification must include all three profiles, a complete lesson,
 school/recess/city transitions, movement/jumping, ring collection/replay,
@@ -154,6 +158,12 @@ this mode for testing. It uses simpler lighting and shadows.
 - `game/content.js`: learning profiles and question banks.
 - `game/learning.js`: varied question selection and complete spoken choices.
 - `game/lesson-visuals.js`: accessible local illustrations and question hints.
+- `game/adventure.js`: city activities, day flow, basketball, rides, music, and age controls.
+- `game/preschool.js`: sixteen picture activities for the youngest stage.
+- `game/city-content.js`: age-adjusted discoveries, stories, and factual source links.
+- `game/city-life.js`: independent city-day progress, preferences, and merged backups.
+- `game/population.js`: local residents, walking companions, vehicles, and signals.
+- `game/audio.js`: original local music, keyboard notes, and the school bell.
 - `scripts/prepare-release.mjs`: versioned asset preparation and entry-page promotion.
 - `releases/`: published asset snapshots, kept unchanged once prepared.
 - `game/style.css`: responsive controls and panels.
