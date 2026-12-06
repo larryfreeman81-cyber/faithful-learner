@@ -394,17 +394,24 @@ export function createPopulation(world, { seed = 1 } = {}) {
   }
   function update(dt,time=simulationTime,{mode='city',position,paused=false}={}){
     if(disposed)return;
-    const delta=finite(dt)?clamp(dt,0,.05):0;
+    const delta=finite(dt)?clamp(dt,0,.12):0;
     explorer=position&&[position.x,position.z].every(finite)?position:null;
     if(mode!==lastMode&&companionId)setCompanion(null);
-    lastMode=mode;if(!paused)simulationTime+=delta;
+    lastMode=mode;
     for(const person of people)updatePerson(person,delta,finite(time)?time:simulationTime,paused);
+    if(!paused){
+      // Keep traffic and the passenger itinerary on the same clock on slower
+      // devices. Small substeps retain clearance checks without dropping time.
+      const steps=Math.max(1,Math.ceil(delta/.05)),step=delta/steps;
+      for(let i=0;i<steps;i++){
+        simulationTime+=step;
+        for(const vehicle of vehicles)updateVehicle(vehicle,step);
+      }
+    }else for(const vehicle of vehicles)vehicle.root.visible=lastMode==='city';
     for(const signal of signals)for(const axis of ['x','z']){
       const state=trafficSignalState(simulationTime,axis,signal.offset);signal.states[axis]=state;
       for(const [name,bulb]of Object.entries(signal.heads[axis]))bulb.material.color.set(name===state?{red:'#ec7668',amber:'#edc660',green:'#8bc894'}[name]:'#344c48');
     }
-    if(!paused)for(const vehicle of vehicles)updateVehicle(vehicle,delta);
-    else for(const vehicle of vehicles)vehicle.root.visible=lastMode==='city';
   }
   function setCompanion(id){
     const chosen=id==null?null:people.find(person=>person.id===id&&person.mode===lastMode);
@@ -419,7 +426,9 @@ export function createPopulation(world, { seed = 1 } = {}) {
     vehicle.hold=true;const wanted={x,z,heading};
     // Boarding may reposition the vehicle; ordinary ride steps use the same
     // no-overlap rule as city traffic. The caller follows the returned position.
-    const block=(initial||far)?vehicles.some(other=>other!==vehicle&&vehicleFootprintsOverlap({...vehicle,...wanted},other,.3)):obstructed(vehicle,wanted);
+    // Boarding and driving need the same clearance. A smaller teleport margin
+    // can strand both vehicles inside the other's normal stopping envelope.
+    const block=(initial||far)?vehicles.some(other=>other!==vehicle&&vehicleFootprintsOverlap({...vehicle,...wanted},other,.55)):obstructed(vehicle,wanted);
     if(block)return {x:vehicle.x,z:vehicle.z,moved:false,blocked:true};
     const moved=distance(vehicle,wanted);vehicle.x=x;vehicle.z=z;vehicle.heading=heading;
     vehicle.root.position.set(x,.09,z);vehicle.root.rotation.y=heading;vehicle.root.visible=lastMode==='city';vehicle.status='on your ride';

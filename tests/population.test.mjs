@@ -172,3 +172,45 @@ test('boarding preserves an occupied stop and held rides retain coordinates and 
   const invalid=population.setVehiclePosition(car.id,NaN,0,0);
   assert.equal(invalid.blocked,true);assert.ok([invalid.x,invalid.z].every(Number.isFinite));
 });
+
+// Exercise the public ride-home contract in the same order as the game loop:
+// move the passenger vehicle, then advance residents and ordinary traffic.
+// The initial family-car case catches a smaller boarding clearance trapping
+// both the car and the departing school bus inside their stopping envelopes.
+const journeys=[
+  {seed:1,warmup:0,dt:1/30},{seed:1,warmup:0,dt:.12},
+  {seed:9,warmup:0,dt:1/30},{seed:9,warmup:0,dt:.12},
+  {seed:3,warmup:20,dt:.12},{seed:3,warmup:60,dt:1/30},
+];
+for(const vehicleId of ['family-car','school-bus'])for(const scenario of journeys){
+  test(`${vehicleId} arrives with live traffic: seed ${scenario.seed}, departure ${scenario.warmup}s, frame ${scenario.dt.toFixed(3)}s`,t=>{
+    const {population}=fixture(t,scenario.seed),dt=scenario.dt;
+    for(let time=0;time<scenario.warmup;time+=dt)population.update(dt,time,{mode:'city',position:{x:0,z:18}});
+    const vehicle=population.vehicles.find(v=>v.id===vehicleId);
+    const route=[{x:105,z:-5},{x:105,z:215},{x:79,z:215}];
+    let position={x:70,z:-12},boarded=false,index=0,time=0,wait=0,longestWait=0;
+    while(time<80&&index<route.length){
+      if(!boarded){
+        const result=population.setVehiclePosition(vehicleId,70,-5,Math.PI/2);
+        if(!result.blocked){boarded=true;position={x:result.x,z:result.z};}
+      }else{
+        const target=route[index],dx=target.x-vehicle.x,dz=target.z-vehicle.z,gap=Math.hypot(dx,dz);
+        if(gap<.3)index++;
+        else{
+          const step=Math.min(gap,dt*(vehicleId==='school-bus'?12:14));
+          const result=population.setVehiclePosition(vehicleId,vehicle.x+dx/gap*step,vehicle.z+dz/gap*step,Math.atan2(dx,dz));
+          position={x:result.x,z:result.z};
+          wait=result.blocked?wait+dt:0;longestWait=Math.max(longestWait,wait);
+        }
+      }
+      population.update(dt,time+scenario.warmup,{mode:'city',position});time+=dt;
+      for(const other of population.vehicles)if(other!==vehicle){
+        assert.equal(vehicleFootprintsOverlap(vehicle,other,0),false,`${vehicleId} collided with ${other.id}`);
+      }
+    }
+    assert.equal(index,route.length,`${vehicleId} stayed stuck at ${vehicle.x},${vehicle.z}`);
+    assert.ok(longestWait<15,'a traffic queue must clear instead of becoming a deadlock');
+    assert.ok(separation(vehicle,route.at(-1))<.3,'the vehicle must reach the home stop itself');
+    population.releaseVehicle(vehicleId);
+  });
+}

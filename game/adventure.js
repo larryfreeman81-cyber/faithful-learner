@@ -7,6 +7,7 @@ const $ = selector => document.querySelector(selector);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const PICTURES = { square:'⛲', academy:'🏫', recess:'🏀', park:'🌳', library:'📚', riverside:'🌉', museum:'🦕', cityhall:'🏛️', cafe:'☕', clinic:'🩺', police:'🚓', fire:'🚒', zoo:'🦒', home:'🏠' };
 const SHORT_NAMES = {square:'Town',academy:'School',recess:'Play',park:'Park',library:'Books',riverside:'River',museum:'Museum',cityhall:'City Hall',cafe:'Café',clinic:'Doctor',police:'Police',fire:'Fire station',zoo:'Zoo',home:'Home'};
+const EARLY_STATION_NAMES = {'museum-fossils':'Fossils','museum-space':'Moon','museum-inventions':'Machines','museum-art':'Art','museum-earth':'Rocks','museum-history':'Long ago','cityhall-vote':'Choose','cityhall-services':'Our places','cityhall-listening':'Listen','cafe-study':'Study','cafe-music':'Music','clinic-heart':'My heart','clinic-lungs':'Breathing','clinic-bones':'Bones','police-crossing':'Cross safely','police-help':'Ask for help','fire-equipment':'Firefighters','fire-exit':'A safe way out','zoo-elephant':'Elephant','zoo-giraffe':'Giraffe','zoo-penguin':'Penguin','zoo-tiger':'Tiger','zoo-tortoise':'Tortoise','zoo-habitats':'Animal homes','home-homework':'Homework','home-story':'Story','home-bed':'Bed'};
 const HELP_LABELS = {guided:'Show me each step',balanced:'Help when I need it',independent:'Let me explore'};
 const NOTE_NAMES = ['Do','Re','Mi','So','La'];
 const NOTE_PITCHES = [0,1,2,4,5];
@@ -127,6 +128,7 @@ export function createAdventure(bridge) {
   function openDay() {
     const d=day(),done=id=>d.completed.includes(id);
     const steps=[['🏫','Learn at school',done('classroom'),'school'],['🏀','Play at recess',done('recess'),'play'],['🚌','Ride home',done('transport'),'ride'],['📗','A little homework',d.homeworkDone,'homework'],['📖','Story time',d.storyRead,'story'],['🌙','Sleep & a new day',d.slept,'sleep']];
+    if(age()===3)steps.forEach(step=>{step[1]={school:'School',play:'Play',ride:'Ride home',homework:'Homework',story:'Story',sleep:'Bed'}[step[3]];});
     const suggestion=world.landmarks.filter(p=>!['square','academy','home','riverside'].includes(p.id))[(Math.abs(d.seed||1)+d.day)%Math.max(1,world.landmarks.length-4)];
     panel('my-day',age()===3?'My day':`Your day in Wonder City`,`${d.bellReady&&!d.slept?'<div class="bell-message">🔔 The school bell has rung. Your ride home is ready whenever you are.</div>':'<p class="dialog-copy">Choose what to do next. You can explore freely and come back to your day.</p>'}<div class="day-steps">${steps.map(([symbol,label,complete,id])=>`<button data-day-action="${id}" class="day-step ${complete?'complete':''}"><span aria-hidden="true">${symbol}</span><b>${label}</b><span>${complete?'✓':'›'}</span></button>`).join('')}</div>${suggestion?`<button class="daily-discovery" id="daily-place"><span>${PICTURES[suggestion.id]||'🧭'}</span><span><small>A different discovery each day</small><b>Visit ${escape(suggestion.label)}</b></span><span>↗</span></button>`:''}<div class="button-row"><button id="day-explore" class="primary-btn">🗺️ Explore the city</button>${hearButton('Learn at school. Play at recess. Ride home. Do a little homework. Enjoy a story. Then sleep and begin a new day.','Hear my day')}</div>`,'YOUR OWN PACE');
     document.querySelectorAll('[data-day-action]').forEach(b=>b.onclick=()=>{
@@ -156,7 +158,7 @@ export function createAdventure(bridge) {
   function openVenue() {
     const mode=bridge.getState().mode,info=world.venueInfo[mode];if(!info)return false;
     const stations=world.interactables.filter(p=>p.mode===mode&&p.action.startsWith('discover:'));
-    panel('venue',age()===3?'What shall we try?':info.label,`<p class="dialog-copy">${escape(info.description||'Choose something to explore. You can also close this panel and walk around.')}</p><div class="exhibit-grid">${stations.map(point=>{const id=point.action.slice(9),data=getDiscovery(id,age());const symbols={'home-homework':'📗','home-story':'📖','home-bed':'🛏️','cafe-study':'📚','cafe-music':'🎹'};return `<button class="exhibit-card" data-station="${escape(point.id)}"><span aria-hidden="true">${symbols[id]||data?.visual||'🔎'}</span><b>${escape(data?.title||point.label)}</b>${(id==='home-homework'?day().homeworkDone:id==='home-story'?day().storyRead:id==='home-bed'?day().slept:current().discovered.includes(id))?'<small>Done ✓</small>':'<small>Touch to explore</small>'}</button>`;}).join('')}</div><div class="button-row"><button class="secondary-btn" id="venue-walk">👣 Walk around</button><button class="secondary-btn" id="venue-out">🚪 Go outside</button></div>`,PICTURES[mode]+' WONDER CITY');
+    panel('venue',age()===3?'What shall we try?':info.label,`<p class="dialog-copy">${escape(info.description||'Choose something to explore. You can also close this panel and walk around.')}</p><div class="exhibit-grid">${stations.map(point=>{const id=point.action.slice(9),data=getDiscovery(id,age());const symbols={'home-homework':'📗','home-story':'📖','home-bed':'🛏️','cafe-study':'📚','cafe-music':'🎹'};return `<button class="exhibit-card" data-station="${escape(point.id)}"><span aria-hidden="true">${symbols[id]||data?.visual||'🔎'}</span><b>${escape(age()===3?(EARLY_STATION_NAMES[id]||data?.title||point.label):(data?.title||point.label))}</b>${(id==='home-homework'?day().homeworkDone:id==='home-story'?day().storyRead:id==='home-bed'?day().slept:current().discovered.includes(id))?'<small>Done ✓</small>':'<small>Touch to explore</small>'}</button>`;}).join('')}</div><div class="button-row"><button class="secondary-btn" id="venue-walk">👣 Walk around</button><button class="secondary-btn" id="venue-out">🚪 Go outside</button></div>`,PICTURES[mode]+' WONDER CITY');
     document.querySelectorAll('[data-station]').forEach(b=>b.onclick=()=>visitStation(b.dataset.station));
     $('#venue-walk').onclick=close;$('#venue-out').onclick=leaveVenue; return true;
   }
@@ -165,7 +167,7 @@ export function createAdventure(bridge) {
     close();
     const result=bridge.walkTo({x:station.x,z:station.z});
     if(result==='arrived'){handleAction(station.action);return;}
-    if(result){pending={action:station.action,x:station.x,z:station.z,mode:station.mode};bridge.say(`Let’s look at ${station.label.toLowerCase()}.`,guided());}
+    if(result){pending={action:station.action,x:station.x,z:station.z,mode:station.mode};bridge.say('Come with me. This activity is over here.',guided());}
     else {bridge.toast('You can open this activity here.');handleAction(station.action);}
   }
   function openDiscovery(id) {
@@ -480,11 +482,14 @@ export function createAdventure(bridge) {
   }
   function mission() {
     const mode=bridge.getState().mode;
+    if(transport)return {title:'Riding home',description:age()===3?'A grown-up is driving. Watch the city go by.':'Enjoy the journey. Traffic clears as signals change; you can also choose Arrive home.',button:transport.type==='car'?'Radio 📻':'Arrive home 🏠',count:0,total:1};
+    if(basketball)return {title:'Play basketball',description:age()===3||guided()?'Tap Throw. Count each basket with me.':'Watch the marker and throw when it reaches the green target.',button:'Throw 🏀',count:basketball.shots,total:basketball.total};
     if(mode==='home')return {title:day().slept?'Good night':'At home',description:'Homework, a story, and a comfortable place to rest.',button:day().slept?'Wake up ☀️':age()===3?'Look around 👀':'Choose an activity ↗',count:[day().homeworkDone,day().storyRead,day().slept].filter(Boolean).length,total:3};
     if(world.venueInfo[mode])return {title:mode==='home'&&day().slept?'Good night':world.venueInfo[mode].label,description:mode==='home'?'Homework, a story, and a comfortable place to rest.':'Walk to a glowing marker, or choose something to explore.',button:mode==='home'&&day().slept?'Wake up ☀️':age()===3?'Look around 👀':'Choose an activity ↗',count:discoveriesForVenue(mode,age()).filter(d=>current().discovered.includes(d.id)).length,total:Math.max(1,discoveriesForVenue(mode,age()).length)};
     return null;
   }
   function followMission() {
+    if(transport||basketball){contextualAction();return true;}
     if(world.venueInfo[bridge.getState().mode]){if(bridge.getState().mode==='home'&&day().slept)openBedtime();else openVenue();return true;}return false;
   }
   function onDialogClosed(kind) {

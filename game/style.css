@@ -248,6 +248,7 @@ dialog.lesson-dialog{max-height:calc(100dvh - 114px - env(safe-area-inset-top,0p
 .control-word{font-size:10px;line-height:1.1;font-weight:900;letter-spacing:0}
 #map-btn,#help-btn,#pause-btn{flex-direction:column;gap:3px;min-width:48px;height:53px}
 #help-btn>span:first-child{font-size:20px;line-height:20px}
+#help-btn>.control-word{display:block;width:auto;height:auto;border:0;border-radius:0;font-size:10px;line-height:1.1}
 .day-plan-btn{display:flex;align-items:center;gap:8px;background:#e7eedb;border:1px solid #d0dec5;border-radius:12px;padding:9px 11px;margin:0 0 11px;width:100%;min-height:44px;font-weight:800;font-size:13px;text-align:left;color:#234f43}
 .day-plan-btn>span:first-child{font-size:23px}.day-plan-btn>span:last-child{margin-left:auto;font-size:20px}
 .day-plan-btn.bell-ready{background:#fff0bd;border-color:#d9b65d}
@@ -257,7 +258,7 @@ dialog.lesson-dialog{max-height:calc(100dvh - 114px - env(safe-area-inset-top,0p
 .place-picture{font-size:43px;line-height:1.1}.place-card b,.exhibit-card b{font-size:17px;line-height:1.25}.place-card small,.exhibit-card small{font-size:12px;line-height:1.4;color:#4d6257}
 .place-card:hover,.exhibit-card:hover,.picture-choice:hover{border-color:#79a58a}
 .page-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;font-weight:800}
-.page-controls button{min-width:100px}.page-controls button:disabled{visibility:hidden}
+.page-controls button{min-width:100px}.page-controls button:disabled{display:none}.page-controls>span{white-space:nowrap}
 .exhibit-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.exhibit-card{min-height:135px}.exhibit-card>span{font-size:40px;line-height:1.2}.exhibit-card>span svg{width:125px;height:74px;border-radius:10px}
 .day-steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.day-step{display:flex;align-items:center;gap:10px;background:#eef1e5;border:2px solid #dce4d3;border-radius:17px;padding:13px;text-align:left;min-height:76px}.day-step>span:first-child{font-size:30px}.day-step b{font-size:15px;line-height:1.3;flex:1}.day-step>span:last-child{font-size:22px}.day-step.complete{border-color:#82ac88;background:#e1efd9}
 .daily-discovery{display:flex;align-items:center;gap:14px;width:100%;margin-top:18px;padding:17px;border-radius:18px;background:#f5e8c7;text-align:left}.daily-discovery>span:first-child{font-size:37px}.daily-discovery b,.daily-discovery small{display:block}.daily-discovery small{font-size:12px;margin-bottom:5px}.daily-discovery>span:last-child{margin-left:auto;font-size:22px}

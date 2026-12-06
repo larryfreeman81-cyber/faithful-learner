@@ -11,7 +11,7 @@ import { createPopulation } from './population.js';
 import { createCityAudio } from './audio.js';
 import { createAdventure } from './adventure.js';
 
-const VERSION = '3.0.0';
+const VERSION = '3.0.1';
 const $ = selector => document.querySelector(selector);
 const iconPaths = {
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/><path d="M8 7V3h3"/>',
@@ -248,11 +248,19 @@ $('#home-btn').onclick = event => { event.preventDefault(); openPause(); };
 $('#pause-btn').onclick = openPause;
 if ($('#help-btn')) $('#help-btn').onclick = openHelp;
 function openHelp() {
-  openDialog('help','Let’s find your way',`<p class="dialog-copy">Axel walks with you. Tap the ground to choose where to go. Your camera follows by itself.</p><div class="help-grid"><p><b>Walk</b>Tap an open place, use the arrow buttons, or press WASD.</p><p><b>Jump</b>Press Jump or Space. Jump beneath the high golden rings.</p><p><b>Use the big button</b>It changes to Talk, Water, Enter, or Play when you get close.</p><p><b>Choose a place</b>The map takes you to school, the park, the library, or recess.</p></div><div class="button-row"><button class="primary-btn" id="help-done">Let’s play</button><button class="secondary-btn" id="help-read">${icon('sound')}Read these tips</button><button class="secondary-btn" id="help-map">${icon('map')}Choose a place</button><button class="secondary-btn" id="help-return">Bring me to a clear spot</button></div>`, 'HOW TO PLAY');
+  const early = adventure?.age === 3;
+  const spoken = early
+    ? 'Tap the path to walk. Tap Jump for a high ring. Touch Places to choose where we go. Axel is with you.'
+    : 'Tap the ground to walk, or use the arrow keys or WASD. Your camera follows you. Press Jump or Space beneath a high ring. Use the big action button, or E, to talk and play. Open Places, or press M, to visit any city destination.';
+  const tips = early
+    ? '<p><b><span aria-hidden="true">👣</span> Walk</b>Tap the path.</p><p><b><span aria-hidden="true">⬆️</span> Jump</b>Tap Jump for a high ring.</p><p><b><span aria-hidden="true">👆</span> Play</b>Try the big action button.</p><p><b><span aria-hidden="true">🗺️</span> Places</b>Touch a picture to go there.</p>'
+    : '<p><b>Walk</b>Tap an open place, use the arrow buttons or keys, or press WASD.</p><p><b>Jump</b>Press Jump or Space. Jump beneath the high golden rings.</p><p><b>Talk and play</b>The big button changes near an activity. Tap it or press E.</p><p><b>Places</b>Visit school, the museum, the zoo, home, and every city destination. Tap Places or press M.</p>';
+  openDialog('help',early?'Let’s play':'Let’s find your way',`<p class="dialog-copy">${early?'Axel is with you. Choose what to try.':'Axel walks with you. Choose where to go; your camera follows by itself.'}</p><div class="help-grid">${tips}</div><div class="button-row"><button class="primary-btn" id="help-done">${icon('play')}Let’s play</button><button class="secondary-btn" id="help-read">${icon('sound')}${early?'Hear it':'Hear these tips'}</button><button class="secondary-btn" id="help-map">${icon('map')}Places</button><button class="secondary-btn" id="help-return">${icon('compass')}${early?'Help me back':'Bring me to a clear spot'}</button></div>`, 'HOW TO PLAY');
   $('#help-done').onclick = closeDialog;
-  $('#help-read').onclick = () => speak('Tap the ground to walk. Your camera follows you. Press Jump beneath a high ring. The big action button changes when you are near something to do. Use the map to choose a place.');
+  $('#help-read').onclick = () => speak(spoken);
   $('#help-map').onclick = openMap;
-  $('#help-return').onclick = () => { changeMode(mode); say('Here is a clear place to start. Your stars and stamps are still here.',true); };
+  $('#help-return').onclick = () => { changeMode(mode); say(early?'Here we are. Tap a path to walk with me.':'Here is a clear place to start. Your stars and stamps are still here.',true); };
+  if (early) speak(spoken);
 }
 function openPause() {
   openDialog('pause', 'Take a little pause', `<p class="dialog-copy">Your adventure will be here when you’re ready.</p><div class="settings-row"><div><b>Learning level</b><small>Choose the right challenge for ${selected}. You can change this anytime.</small></div><select id="level-setting" aria-label="Learning level"><option value="starter">Starter</option><option value="explorer">Explorer</option></select></div><div class="settings-row"><div><b>Judah and Axel voices</b><small>Every spoken instruction also appears as text. Voices depend on your device.</small></div><button class="secondary-btn" id="settings-sound">${progress.soundEnabled ? 'Sound on' : 'Sound off'}</button></div><div class="help-grid"><p><b>Move around</b>Arrow keys, WASD, or the four buttons on screen.</p><p><b>Jump and interact</b>Space to jump. E to talk, enter, or play. M opens the map.</p></div><div class="button-row"><button class="primary-btn" id="resume-btn">${icon('play')}Keep exploring</button><button class="secondary-btn" id="switch-profile">Choose another explorer</button></div><p class="map-footnote">Progress is stored on this browser, separately for each explorer. No sign-in is needed. Game version ${VERSION}${engine.kind === 'compatibility' ? ' · Compatibility graphics' : ' · 3D graphics'}.</p>`, 'ADVENTURE PAUSED');
@@ -323,25 +331,31 @@ $('#passport-btn').onclick = openPassport;
 function openExplore() {
   if(adventure?.openVenue())return;
   if (mode === 'city') return openMap();
+  const early = adventure?.age === 3;
   if (mode === 'recess') {
-    openDialog('recess', 'Choose your playground adventure', `<p class="dialog-copy">Tap a golden ring to walk toward it. Jump for the two high rings. There is no time limit.</p><div class="button-row"><button class="primary-btn" id="continue-rings">${icon('flag')}${ringSet.size === 8 ? 'Keep playing' : `Keep collecting · ${ringSet.size}/8`}</button>${ringSet.size < 8 ? '<button class="secondary-btn" id="guide-ring">Help me find a ring</button>' : ''}<button class="secondary-btn" id="restart-rings">Start rings again</button><button class="secondary-btn" id="go-slide">Ride the slide</button><button class="secondary-btn" id="go-swing">Try the swing</button><button class="secondary-btn" id="go-school">Return to school</button></div>`, 'RECESS');
+    openDialog('recess', early?'Let’s play outside':'Choose your playground adventure', `<p class="dialog-copy">${early?'Choose a game. Tap a ring to walk to it. Tap Jump for a high ring.':'Tap a golden ring to walk toward it. Jump for the two high rings. There is no time limit.'}</p><div class="button-row"><button class="primary-btn" id="continue-rings">${icon('flag')}${ringSet.size === 8 ? 'Keep playing' : `${early?'Rings':'Keep collecting'} · ${ringSet.size}/8`}</button>${ringSet.size < 8 ? `<button class="secondary-btn" id="guide-ring">${icon('help')}${early?'Find a ring':'Help me find a ring'}</button>` : ''}<button class="secondary-btn" id="restart-rings">${icon('play')}${early?'Rings again':'Start rings again'}</button><button class="secondary-btn" id="go-slide"><span aria-hidden="true">🛝</span>${early?'Slide':'Ride the slide'}</button><button class="secondary-btn" id="go-swing"><span aria-hidden="true">↔</span>${early?'Swing':'Try the swing'}</button><button class="secondary-btn" id="go-school"><span aria-hidden="true">🏫</span>${early?'School':'Return to school'}</button></div>`, 'RECESS');
     $('#continue-rings').onclick = closeDialog; $('#restart-rings').onclick = restartRings;
     if ($('#guide-ring')) $('#guide-ring').onclick = () => { closeDialog(); guideRing(); };
     $('#go-slide').onclick = () => { closeDialog(); startRide('slide'); }; $('#go-swing').onclick = () => { closeDialog(); startRide('swing'); };
-    const ball=document.createElement('button');ball.className='primary-btn';ball.textContent='🏀 Play basketball';ball.id='go-basketball';ball.onclick=()=>adventure.openBasketballIntro();$('#dialog-content .button-row').prepend(ball);
-    $('#go-school').onclick = () => changeMode('hallway', { x:7,z:-12 }); return;
+    const ball=document.createElement('button');ball.className='primary-btn';ball.textContent=early?'🏀 Basketball':'🏀 Play basketball';ball.id='go-basketball';ball.onclick=()=>adventure.openBasketballIntro();$('#dialog-content .button-row').prepend(ball);
+    $('#go-school').onclick = () => changeMode('hallway', { x:7,z:-12 });
+    if (early) speak('Choose basketball, rings, the slide, or the swing. Tap a picture to play.');
+    return;
   }
-  openDialog('school', 'Welcome to Wonder Academy', `<p class="dialog-copy">Choose a room, or close this panel and walk there. Your teacher has a short lesson ready for you.</p><div class="subject-grid"><button class="subject-btn" id="go-lesson"><span class="subject-symbol">${icon('book')}</span><b>Classroom</b><small>Learn with the teacher</small></button><button class="subject-btn" id="go-recess"><span class="subject-symbol">${icon('flag')}</span><b>Recess</b><small>Rings, slide, and swings</small></button></div><div class="button-row"><button class="secondary-btn" id="go-hall">Walk the hallway</button><button class="secondary-btn" id="go-city">Return to the city</button></div>`, 'WONDER ACADEMY');
+  openDialog('school', early?'My school':'Welcome to Wonder Academy', `<p class="dialog-copy">${early?'Learn with Judah, or play outside.':'Choose a room, or close this panel and walk there. Judah the Lion has a short lesson ready for you.'}</p><div class="subject-grid"><button class="subject-btn" id="go-lesson"><span class="subject-symbol">${early?'<span aria-hidden="true">📚</span>':icon('book')}</span><b>${early?'Learn':'Classroom'}</b><small>${early?'Pictures with Judah':'Learn with Judah the Lion'}</small></button><button class="subject-btn" id="go-recess"><span class="subject-symbol">${early?'<span aria-hidden="true">🛝</span>':icon('flag')}</span><b>${early?'Play':'Recess'}</b><small>${early?'Games outside':'Basketball, rings, slide, and swings'}</small></button></div><div class="button-row"><button class="secondary-btn" id="go-hall">${icon('compass')}${early?'Hallway':'Walk the hallway'}</button><button class="secondary-btn" id="go-city">${icon('map')}${early?'City':'Return to the city'}</button></div>`, 'WONDER ACADEMY');
   $('#go-lesson').onclick = () => { changeMode('classroom', {x:0,z:-7}); openSubjects(); };
   $('#go-recess').onclick = () => changeMode('recess');
   $('#go-hall').onclick = () => changeMode('hallway'); $('#go-city').onclick = () => changeMode('city', {x:70,z:-21});
+  if (early) speak('Touch Learn for pictures with Judah. Touch Play for games outside.');
 }
 function openSubjects() {
-  const draft = adventure?.age===3?null:lessonDrafts.get(selected);
-  openDialog('subjects', 'What shall we learn?', `<p class="dialog-copy">Hello, ${selected}! I’m Judah the Lion. Choose a subject. We’ll look, listen, and work through three questions together.</p>${draft ? `<div class="button-row"><button class="primary-btn" id="resume-lesson">${icon('play')}Continue ${SUBJECTS.find(s=>s.id===draft.subject).label.toLowerCase()} · question ${draft.index+1} of 3</button></div>` : ''}<div class="subject-grid">${SUBJECTS.map(s => `<button class="subject-btn" data-subject="${s.id}"><span class="subject-symbol">${s.icon}</span><b>${s.label}</b><small>3 questions · ${profile().difficulty === 'starter' ? 'Starter' : 'Explorer'}</small></button>`).join('')}</div><p class="map-footnote">Look at the picture and listen to every choice. You can change your learning level from Pause.</p>`, 'JUDAH THE LION');
+  const early = adventure?.age === 3;
+  const draft = early?null:lessonDrafts.get(selected);
+  const pictures = {math:['🍎','Counting','Count the pictures'],reading:['📕','Words','Listen and find'],science:['🐦','Animals','Animals and our bodies'],geography:['🏠','My world','Places we know']};
+  openDialog('subjects', early?'Choose a picture':'What shall we learn?', `<p class="dialog-copy">${early?`Hello, ${selected}! I’m Judah. Let’s look at pictures together.`:`Hello, ${selected}! I’m Judah the Lion. Choose a subject. We’ll look, listen, and work through three questions together.`}</p>${draft ? `<div class="button-row"><button class="primary-btn" id="resume-lesson">${icon('play')}Continue ${SUBJECTS.find(s=>s.id===draft.subject).label.toLowerCase()} · question ${draft.index+1} of 3</button></div>` : ''}<div class="subject-grid">${SUBJECTS.map(s => `<button class="subject-btn" data-subject="${s.id}"><span class="subject-symbol" aria-hidden="true">${early?pictures[s.id][0]:s.icon}</span><b>${early?pictures[s.id][1]:s.label}</b><small>${early?pictures[s.id][2]:`3 questions · ${profile().difficulty === 'starter' ? 'Starter' : 'Explorer'}`}</small></button>`).join('')}</div><p class="map-footnote">${early?'Look at the pictures. Take your time.':'Look at the picture and listen to every choice. You can change your learning level or age and help settings from Pause.'}</p>`, 'JUDAH THE LION');
   document.querySelectorAll('[data-subject]').forEach(b => b.onclick = () => beginLesson(b.dataset.subject, 'academy'));
   if (draft) $('#resume-lesson').onclick = () => { lesson = draft; renderLesson(); };
-  speak(`Welcome, ${selected}! I’m Judah the Lion. Choose reading, math, science, or our world, and we’ll learn together.`);
+  speak(early?`Hello, ${selected}! Touch Counting, Words, Animals, or My world.`:`Welcome, ${selected}! I’m Judah the Lion. Choose reading, math, science, or our world, and we’ll learn together.`);
 }
 function beginLesson(subject, destination) {
   if(adventure?.age===3)return adventure.openEarlyLesson(subject,destination);
